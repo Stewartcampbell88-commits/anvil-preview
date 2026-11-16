@@ -1,3 +1,3 @@
 # ANVIL preview
 
-Test build of [ANVIL](https://github.com/Stewartcampbell88-commits/anvil-workout) from b6f77b8. Own data (anvil-preview: keys), no sync. Published by scripts/publish-preview.sh — do not edit here.
+Test build of [ANVIL](https://github.com/Stewartcampbell88-commits/anvil-workout) from f908bb6. Own data (anvil-preview: keys), no sync. Published by scripts/publish-preview.sh — do not edit here.
