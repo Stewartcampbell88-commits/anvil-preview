@@ -183,6 +183,8 @@ function dayWithDraft(pid, day, progress){
     let src = byId.get(d.id);
     if (!src) {
       if (isWeeklySpecial(d)) continue; // the special rotated meanwhile
+      // v64: a programmed / Focus move that's no longer on this day (swapped out, or the v64 layout) — only Add-ons carry over
+      if (rollingDays(pid).includes(day) && d.block !== "Add-on") continue;
       const h = hydrate([d]);
       if (!h) continue;
       src = applyProgress(h, progress || {}, pid)[0];
@@ -253,7 +255,82 @@ function dayList(pid, day, progress){
   const base = withKeptSpecials(seedProgram(pid, day), pid, day);
   return withWeeklySpecial(applyDayOrder(applyProgress(base, progress || {}, pid), pid, day), pid, day);
 }
-// ---- v61 Weekly special (ANVIL Day B trial slot) ----
+// ---- v64 rolling Focus slots (ANVIL): swap / add / remove a pool move; progress stays per id ----
+/** A pool move as it would appear in that slot, with its saved progress and edits. */
+function rollingFresh(id, pid, day){
+  const def = rollingDef(id, pid, day);
+  return def ? applyProgress([toExercise(def)], state.liftProgress || {}, pid)[0] : null;
+}
+/** Pool moves that can go into a slot on that day (not a main, not already slotted). */
+function rollingChoices(pid, day){
+  const mains = mainIdsFor(pid, day), on = new Set(rollingIdsFor(pid, day));
+  return ROLLING_POOL.filter(e => !mains.has(e.id) && !on.has(e.id));
+}
+/** Replace that day's rolling list. On-screen day: the list updates in place (in-progress sets kept on the moves that stay;
+ *  a swapped-in move takes the swapped-out move's spot). Other day: its parked draft drops the old move when you go there. */
+function setRollingIds(day, ids){
+  const pid = state.programId, key = `${pid}:${day}`;
+  if (!ROLLING_DEFAULTS[key]) return false;
+  const next = sanitizeRolling({...sanitizeRolling(state.rolling), [key]: ids})[key];
+  if (JSON.stringify(next) !== JSON.stringify(ids)) return false; // invalid (unknown id, main, duplicate, count)
+  const before = rollingIdsFor(pid, day);
+  const onScreen = !state.mobile && state.dayIndex === day;
+  if (onScreen) state.liftProgress = captureProgress(state.exercises, state.liftProgress);
+  state.rolling = {...sanitizeRolling(state.rolling), [key]: next};
+  if (onScreen) {
+    const removed = new Set(before.filter(id => !next.includes(id)));
+    const added = next.filter(id => !before.includes(id) && !state.exercises.some(e => e.id === id));
+    let out = [];
+    for (const e of state.exercises) {
+      if (removed.has(e.id)) { if (added.length) { const f = rollingFresh(added.shift(), pid, day); if (f) out.push(f); } continue; }
+      out.push(e);
+    }
+    for (const id of added) {
+      const f = rollingFresh(id, pid, day); if (!f) continue;
+      const lead = supersetLeadFor(pid, id), li = lead ? out.findIndex(e => e.id === lead) : -1;
+      out = li >= 0 ? [...out.slice(0, li + 1), f, ...out.slice(li + 1)] : [...out, f];
+    }
+    state.exercises = out;
+    if (sanitizeDayOrder(state.dayOrder)[key]) rememberDayOrder();
+  }
+  save();
+  return true;
+}
+function swapRolling(day, fromId, toId){
+  const ids = [...rollingIdsFor(state.programId, day)], i = ids.indexOf(fromId);
+  if (i < 0 || ids.includes(toId)) return false;
+  ids[i] = toId;
+  return setRollingIds(day, ids);
+}
+function addRollingSlot(day, id){
+  const ids = rollingIdsFor(state.programId, day);
+  if (ids.length >= ROLLING_MAX || ids.includes(id)) return false;
+  return setRollingIds(day, [...ids, id]);
+}
+function removeRollingSlot(day, id){
+  const ids = rollingIdsFor(state.programId, day);
+  if (ids.length <= ROLLING_MIN || !ids.includes(id)) return false;
+  return setRollingIds(day, ids.filter(x => x !== id));
+}
+/** Picker: from = the move being swapped out (null = add a slot). back = panel to return to. */
+function openRollingPicker(day, from, back){
+  if (!rollingDays(state.programId).includes(day)) return;
+  ui.rollPick = { day, from: from || null, back: back || "none" };
+  ui.panel = "rolling-pick";
+  render();
+}
+function closeRollingPicker(){ const back = ui.rollPick?.back || "none"; ui.rollPick = null; ui.panel = back; render(); }
+function chooseRolling(id){
+  const rp = ui.rollPick; if (!rp) return;
+  const fromName = rp.from ? (ROLLING_POOL.find(e => e.id === rp.from)?.name || rp.from) : null;
+  const toName = ROLLING_POOL.find(e => e.id === id)?.name || id;
+  const ok = rp.from ? swapRolling(rp.day, rp.from, id) : addRollingSlot(rp.day, id);
+  ui.rollPick = null; ui.panel = rp.back || "none";
+  if (ok) toast(rp.from ? `${fromName} → ${toName}` : `${toName} added`, "Progress is kept per exercise — swap back any time");
+  else toast("Couldn’t change that slot");
+  render();
+}
+// ---- v61 Weekly special (ANVIL Day B trial slot; retired in v64 — kept inert for old saves) ----
 function sanitizeWeeklySpecial(o){
   const out = {};
   if (!o || typeof o !== "object" || Array.isArray(o)) return out;

@@ -54,12 +54,18 @@ function render(){
     const wsBadge = ws ? `<p class="ws-badge" data-ws-badge><span class="ws-pill">★ Weekly special</span> <span class="ws-sess">(session ${wsState(state.programId).count + 1} of ${WS_SESSIONS})</span></p>` : "";
     const ahead = (!ex.mobility && !state.mobile) ? chainAhead(state.programId, ex, state.exercises, state.liftProgress) : null;
     const aheadNote = ahead ? `<p class="chain-ahead" data-chain-ahead>⚠ ${esc(chainAheadText(ahead))}</p>` : "";
+    // v64 rolling Focus slot + superset pairing
+    const rolling = !ex.mobility && !state.mobile && isRollingOn(state.programId, state.dayIndex, ex.id);
+    const ss = (!ex.mobility && !state.mobile) ? supersetFor(state.programId, ex.id, state.exercises) : null;
+    const rollBadge = (rolling || ss) ? `<p class="roll-badge">${rolling ? `<span class="roll-pill" data-roll-pill>↻ Focus</span>` : ""}${ss ? `<span class="ss-tag" data-superset>⇄ Superset with ${esc(ss.partner.name)}${ss.lead ? "" : ` — in its rest`}</span>` : ""}</p>` : "";
+    const ssNow = ss && ss.lead && !exerciseResolved(ss.partner) ? `<p class="ss-now" data-superset-now>Superset — in this rest: <b>${esc(ss.partner.name)}</b></p>` : "";
+    const swapBtn = rolling ? `<button type="button" class="ex-swap" data-act="roll-swap" data-id="${esc(ex.id)}" aria-label="Swap ${esc(ex.name)} for another Focus move">↻ Swap</button>` : "";
     const wsFoot = ws ? `<div class="ws-foot"><span class="ws-next" data-ws-next>${wsNx ? `Next up: ${esc(wsNx.w.def.name)}` : "Last one in the rotation"}</span><button type="button" class="ws-keep" data-act="ws-keep" aria-label="Keep ${esc(ex.name)} on Day B">＋ Keep it</button></div>` : "";
 
     if (!expanded) {
       if (ex.skipped) {
         return `${tag}
-      <article class="card collapsed skipped${ws?" ws-card":""}" id="ex-${esc(ex.id)}">${wsBadge}
+      <article class="card collapsed skipped${ws?" ws-card":""}" id="ex-${esc(ex.id)}">${wsBadge}${rollBadge}
         <div class="row" style="align-items:center">
           <h2 class="muted" style="margin:0">${exNameHtml(ex, ei)}</h2>
           <button class="skip on" data-act="skip" data-i="${ei}">Unskip</button>
@@ -69,7 +75,7 @@ function render(){
       }
       const statusLab = passed ? "passed" : failed ? "failed" : "done";
       return `${tag}
-      <article class="card collapsed ${statusCls}${ws?" ws-card":""}" id="ex-${esc(ex.id)}">${wsBadge}
+      <article class="card collapsed ${statusCls}${ws?" ws-card":""}" id="ex-${esc(ex.id)}">${wsBadge}${rollBadge}
         <button type="button" class="ex-toggle" data-act="toggle-ex" data-i="${ei}" aria-expanded="false" aria-label="${esc(ex.name)}, ${statusLab}. Expand">
           <h2>${exNameHtml(ex, ei)}</h2>
           <span class="ex-status ${statusCls}" aria-hidden="true"></span>
@@ -138,20 +144,20 @@ function render(){
           </div>`;
     return `${tag}
       <article class="card${isActive?" active":""}${ex.skipped?" skipped":""}${resolved && !ex.skipped ? " " + statusCls : ""}${ws?" ws-card":""}" id="ex-${esc(ex.id)}">
-        ${wsBadge}
+        ${wsBadge}${rollBadge}
         <div class="row">
           ${titleBlock}
           <p class="meta">${esc(targetLabel(ex))}<br>${ex.mobility ? (ex.timed ? "Timed hold" : `Slow reps · ${workSecFor(ex)}s${runSides(ex) === 2 ? " per side" : ""}`) : ws ? "Trial · logged, no progression" : isNeckIso(ex) ? (ex.reps >= neckMaxFor(ex) ? `Max ${neckMaxFor(ex)}s · ${ex.failStreak}/3 no-rep` : `+${neckStepFor(ex)}s next clean · max ${neckMaxFor(ex)}s`) : `${ex.streak}/3 clean · ${ex.failStreak}/3 no-rep`}${amrap?`<br><span style="opacity:.7;font-size:.65rem">Last set AMRAP · +2 → +${fmtStep(kgStepFor(ex))} kg</span>`:""}</p>
         </div>
         ${mobImg}
         <div class="weight">${load}</div>
-        ${isActive && !(ex.mobility && ui.run)?`<div class="rest-box${ui.restMode==="switch"?" switching":""}"><p class="switch-lab" data-switch-lab>${restModeLabel()}</p><p class="cue" data-cue>${loggedCue}</p><p class="big ${tClass}" data-timer style="font-size:3rem">${remainText}</p>
+        ${isActive && !(ex.mobility && ui.run)?`<div class="rest-box${ui.restMode==="switch"?" switching":""}"><p class="switch-lab" data-switch-lab>${restModeLabel()}</p><p class="cue" data-cue>${loggedCue}</p><p class="big ${tClass}" data-timer style="font-size:3rem">${remainText}</p>${ssNow}
           <div class="split" style="justify-content:center;margin-top:.625rem"><button class="icon-btn" data-act="rest" data-d="-15" aria-label="Minus 15 seconds">−</button>
           <button class="icon-btn" data-act="rest" data-d="15" aria-label="Plus 15 seconds">+</button></div></div>`:""}
         ${sets}
         ${wsFoot}
         <div style="margin-top:.25rem;display:flex;justify-content:space-between;align-items:center">
-          <button class="ex-edit" data-act="edit-ex" data-i="${ei}" aria-label="Edit ${esc(ex.name)}">${I.pencil}<span>Edit</span></button>
+          <span style="display:flex;gap:.25rem;align-items:center"><button class="ex-edit" data-act="edit-ex" data-i="${ei}" aria-label="Edit ${esc(ex.name)}">${I.pencil}<span>Edit</span></button>${swapBtn}</span>
           <span style="display:flex;gap:.25rem;align-items:center">${ex.mobility || state.mobile ? "" : `<button class="icon-btn move-btn" data-act="move-ex" data-i="${ei}" data-d="-1" aria-label="Move ${esc(ex.name)} up"${ei===0?" disabled":""}>↑</button><button class="icon-btn move-btn" data-act="move-ex" data-i="${ei}" data-d="1" aria-label="Move ${esc(ex.name)} down"${ei===state.exercises.length-1?" disabled":""}>↓</button>`}<button class="skip${ex.skipped?" on":""}" data-act="skip" data-i="${ei}">${ex.skipped?"Unskip":"Skip"}</button></span>
         </div>
       </article>`;
@@ -190,7 +196,7 @@ function render(){
   if (settingsTab === "program") {
     settingsDetail = `<section class="panel"><p class="tiny">Program</p><ul style="margin:.75rem 0 0;padding:0;list-style:none;display:grid;gap:.5rem">${
       PROGRAMS.map(p=>`<li><button class="prog${p.id===state.programId?" on":""}" data-act="program" data-id="${p.id}"><span style="font-size:1rem;font-weight:700">${esc(p.name)}</span><span class="note" style="${p.id===state.programId?"opacity:.8;color:inherit":""}">${esc(p.blurb)}</span></button></li>`).join("")
-    }</ul></section>`;
+    }</ul></section>${renderRollingSettings()}`;
   } else if (settingsTab === "sound") {
     settingsDetail = `<section class="panel"><p class="tiny">Sound</p>
         <p class="tiny" style="margin-top:.75rem;letter-spacing:.08em">Volume</p>
@@ -394,6 +400,7 @@ ${restorePinField(".6rem")}
       <button class="skip-why-cancel" data-act="skip-cancel">Cancel</button>
     </div>
   </div></div>` : "";
+  const rollPick = ui.panel==="rolling-pick" && ui.rollPick ? renderRollingPicker(ui.rollPick) : "";
   const editSheet = ui.panel==="edit-ex" && ui.editEx && state.exercises[ui.editEx.ei] ? renderEditSheet(ui.editEx, state.exercises[ui.editEx.ei]) : "";
   const settings = ui.panel==="settings" ? `<div class="settings-sheet" role="dialog" aria-modal="true" aria-label="Settings"><div class="settings-sheet-inner">
     <div class="settings-head"><h2>Settings</h2><button class="icon-btn" data-act="panel" data-p="settings" aria-label="Close">${I.x}</button></div>
@@ -477,6 +484,7 @@ ${restorePinField(".5rem")}
     ${skipAsk}
     ${editSheet}
     ${settings}
+    ${rollPick}
     ${tabBar}
   `;
   syncClockTicker();
@@ -521,6 +529,39 @@ document.getElementById("app").addEventListener("change", (e) => {
   ui.progressLiftId = el.value || null;
   render();
 });
+/** v64 Settings → Program: the rolling Focus slots per day (swap / remove / add). */
+function renderRollingSettings(){
+  const pid = state.programId, days = rollingDays(pid);
+  if (!days.length) return "";
+  const program = getProgram(pid);
+  return `<section class="panel" data-roll-settings><p class="tiny">Focus slots</p><p class="note" style="margin:.4rem 0 .6rem">Main lifts stay fixed. Each day has ${ROLLING_MIN}–${ROLLING_MAX} rolling Focus moves from the pool — swap any time; every move keeps its own kg, reps, streak and history.</p>${
+    days.map(d => {
+      const ids = rollingIdsFor(pid, d);
+      return `<div class="roll-day"><p class="block" style="margin:.5rem 0 .35rem">Day ${esc(program.days[d].label)}</p>${ids.map(id => {
+        const def = ROLLING_POOL.find(e => e.id === id);
+        return `<div class="rm"><span style="font-size:.875rem;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(def?.name || id)}</span><span style="display:flex;gap:.25rem;flex-shrink:0"><button data-act="roll-set-swap" data-day="${d}" data-id="${esc(id)}">Swap</button><button data-act="roll-remove" data-day="${d}" data-id="${esc(id)}"${ids.length <= ROLLING_MIN ? " disabled" : ""} aria-label="Remove ${esc(def?.name || id)}">Remove</button></span></div>`;
+      }).join("")}${ids.length < ROLLING_MAX ? `<button class="roll-add" data-act="roll-add" data-day="${d}">＋ Add a Focus move</button>` : ""}</div>`;
+    }).join("")
+  }</section>`;
+}
+/** v64 pool picker sheet (swap a slot, or add one). */
+function renderRollingPicker(rp){
+  const pid = state.programId, day = rp.day, program = getProgram(pid);
+  const from = rp.from ? ROLLING_POOL.find(e => e.id === rp.from) : null;
+  const items = rollingChoices(pid, day).map(def => {
+    const ex = rollingFresh(def.id, pid, day);
+    const p = (state.liftProgress || {})[def.id];
+    const target = ex ? targetLabel(ex) : "";
+    return `<button type="button" class="prog roll-choice" data-act="roll-pick" data-id="${esc(def.id)}"><span style="font-size:1rem;font-weight:700">${esc(def.name)}</span><span class="note">${esc(target)}${p ? " · your progress" : " · new"}</span></button>`;
+  }).join("");
+  return `<div class="settings-sheet" role="dialog" aria-modal="true" aria-label="Focus pool"><div class="settings-sheet-inner">
+    <div class="settings-head"><h2>${from ? "Swap Focus move" : "Add a Focus move"}</h2><button class="icon-btn" data-act="roll-close" aria-label="Close">${I.x}</button></div>
+    <div class="settings-body">
+      <p class="note" style="margin:0 0 .75rem">Day ${esc(program.days[day]?.label || "")}${from ? ` · swapping out <b>${esc(from.name)}</b>` : ""}. Progress stays with each move — swap back any time.</p>
+      <div class="cue-list" data-roll-list>${items || `<p class="note">Every pool move is already on this day.</p>`}</div>
+    </div>
+  </div></div>`;
+}
 /* ===== How-to guides: figure engine (side/front stick figure, IK, offline) ===== */
 
 /** v51 Edit sheet: steppers only (no free typing for numbers), so every value is in range by construction. */

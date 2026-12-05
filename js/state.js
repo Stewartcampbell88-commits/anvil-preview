@@ -14,6 +14,7 @@ let state = {
   mobilityLevels: {},     // v55: per-move Mobility level { "mob-…": "B"|"X" } (Medium not stored)
   mobile: false,          // v53: ANVIL Mobility session is on screen (state.exercises = mobility moves)
   altExercises: [],       // the list that's NOT on screen (mobility moves, or the A/B lifts while mobile)
+  rolling: sanitizeRolling(), // v64 ANVIL rolling Focus slots { "anvil:0": [ids], "anvil:1": [ids] }
 };
 let ui = { remain:0, running:false, isGo:false, panel:"none", settingsTab:"program", pending:null, pickSets:3, pickReps:8, installHint:false, installed:false, toastTimer:null, swReg:null, updateReady:false, updateChecking:false, refreshing:false, appVersion: APP_VERSION, progressLiftId:null, progressRange:"1m", bwDraftKg:null, bwLinkSession:false, pendingHolds:null, pendingAhead:null, expandedEx:new Set(), mainTab:"workout" };
 let remainVal = 0, lastCue = -1, tick = null, deferredInstall = null;
@@ -80,14 +81,17 @@ function load(){
       const snapped = {};
       for (const [id, p] of Object.entries(liftProgress)) {
         if (!p || typeof p !== "object") { snapped[id] = p; continue; }
-        const skipSnap = id === "em-plank" || id === "em-heaves" || id === "tp-plank" || id === "tp-heaves" || NECK_IDS.has(id) || isWeeklySpecial(id);
-        const rungs = waveRepsFor(editFor(program.id, id, exerciseEdits));
+        const skipSnap = id === "em-plank" || id === "em-heaves" || id === "tp-plank" || id === "tp-heaves" || NECK_IDS.has(id) || isWeeklySpecial(id) || isSecondsLiftId(program.id, id);
+        const rungs = waveRepsFor({id, ...editFor(program.id, id, exerciseEdits)});
         const reps = (!skipSnap && p.reps != null && !rungs.includes(p.reps)) ? snapWaveRep(p.reps, rungs) : p.reps;
         snapped[id] = reps === p.reps ? p : {...p, reps};
       }
       liftProgress = snapped;
     }
-    const seeded = seedProgram(program.id, dayIndex);
+    // v64 rolling Focus slots (needed before seeding: the day list = mains + these)
+    const rollingNeedsInit = raw.anvilRollingV64 !== true;
+    const rolling = sanitizeRolling(raw.rolling);
+    const seeded = seedProgram(program.id, dayIndex, rolling);
     const seedById = Object.fromEntries(seeded.map(e => [e.id, e]));
     let baseExs = hydrate(raw.exercises) || seeded;
     // Old TITAN was one full-body session — reseed when saved lifts don't match A/B ids
@@ -120,7 +124,7 @@ function load(){
       });
       if (!swapped) {
         // Insert cossack in seed order if abd was already removed
-        const seeded = seedProgram(program.id, dayIndex);
+        const seeded = seedProgram(program.id, dayIndex, rolling);
         const orderIds = seeded.map(e => e.id);
         const have = new Set(baseExs.map(e => e.id));
         for (const sid of orderIds) {
@@ -225,6 +229,18 @@ function load(){
       baseExs = [...ordered, ...extras];
       layoutChanged = true;
     }
+    // v64 ANVIL rolling layout (one-shot, idempotent): fixed mains + rolling Focus slots; Weekly special retired into the pool.
+    // liftProgress is never reset — every move keeps its progress by id. ws-<key> progress / history / edits move to <key>.
+    let dayDrafts = sanitizeDayDrafts(raw.dayDrafts);
+    let rollingChanged = false;
+    let historyOut = raw.history || [];
+    let editsOut = exerciseEdits;
+    if (rollingNeedsInit) {
+      rollingChanged = true;
+      const m = migrateRollingV64({ liftProgress, history: historyOut, exerciseEdits: editsOut, dayOrder, dayDrafts, rolling });
+      liftProgress = m.liftProgress; historyOut = m.history; editsOut = m.exerciseEdits; dayOrder = m.dayOrder; dayDrafts = m.dayDrafts;
+      if (program.id === "anvil") baseExs = rollingDayFromSaved(baseExs, seeded);
+    }
     // v61 Weekly special (ANVIL Day B): rotation state starts at move 1, session 1 (one-shot); the slot itself is
     // (re)built from that state on every load, so it is idempotent and never touches progress or the saved order.
     let weeklySpecial = sanitizeWeeklySpecial(raw.weeklySpecial);
@@ -240,19 +256,20 @@ function load(){
       programId: program.id,
       dayIndex,
       liftProgress,
-      exercises: applyProgress(baseExs, liftProgress, program.id, exerciseEdits),
-      history: raw.history || [],
+      exercises: applyProgress(baseExs, liftProgress, program.id, editsOut),
+      history: historyOut,
       bodyWeightLog: Array.isArray(raw.bodyWeightLog) ? raw.bodyWeightLog : [],
       // Preserve an explicit mute or custom preference; only promote the old default once.
       soundVolume: clampVolume(needsCueMigration && legacyCueDefault ? 1.0 : (raw.soundVolume ?? 1.0)),
       cuePack: normalizeCuePack(raw.cuePack),
       loudCuesV33: true,
-      exerciseEdits,
+      exerciseEdits: editsOut,
       mobilityLevels,
       dayOrder,
-      weeklySpecial,
+      weeklySpecial: rollingChanged ? {} : weeklySpecial,
+      rolling,
       // v63 parked unlogged sessions per program:day (never the day on screen)
-      dayDrafts: (() => { const d = sanitizeDayDrafts(raw.dayDrafts); delete d[`${program.id}:${dayIndex}`]; return d; })(),
+      dayDrafts: (() => { const d = {...dayDrafts}; delete d[`${program.id}:${dayIndex}`]; return d; })(),
       mobile: false,
       altExercises: hydrateMobility(raw.mobility?.exercises, exerciseEdits, mobilityLevels),
     };
@@ -262,13 +279,67 @@ function load(){
       state.exercises = withWeeklySpecial(applyProgress(withKeptSpecials(state.exercises, program.id, dayIndex), liftProgress, program.id, exerciseEdits), program.id, dayIndex);
       if (JSON.stringify(state.exercises.map(e => e.id)) !== before) wsChanged = true;
     }
-    if (wsChanged ||normalizeWaveTargets() || needsCueMigration || layoutChanged || xrdlChanged || neckChanged || psoasSitupChanged || emberSplitChanged || psoasDoubleChanged) save();
+    if (wsChanged ||normalizeWaveTargets() || needsCueMigration || layoutChanged || xrdlChanged || neckChanged || psoasSitupChanged || emberSplitChanged || psoasDoubleChanged || rollingChanged) save();
     // Re-open Mobility if the app was closed mid-mobility (ANVIL only)
     if (raw.mobility?.active === true && program.id === "anvil") swapMobility(true);
   } catch (e) {
     rescueSaved(e);
     ui.loadFailed = true;
   }
+}
+/** v64 one-shot data migration (pure): ws-<key> → <key> in progress / history / edits (never overwriting a real <key>),
+ *  ANVIL custom day orders dropped (the layout is new), ANVIL drafts lose lifts that left the day (Add-ons stay). */
+function migrateRollingV64({ liftProgress, history, exerciseEdits, dayOrder, dayDrafts, rolling }){
+  const lp = {...(liftProgress || {})};
+  for (const k of Object.keys(lp)) {
+    if (!/^ws-/.test(k)) continue;
+    const key = k.slice(3), p = lp[k];
+    if (!lp[key] && p && typeof p === "object" && ROLLING_POOL_IDS.has(key)) lp[key] = { reps: p.reps, weight: p.weight, streak: 0, failStreak: 0, levelIndex: p.levelIndex };
+    delete lp[k];
+  }
+  const hist = (Array.isArray(history) ? history : []).map(h => {
+    if (!h || !Array.isArray(h.lifts) || !h.lifts.some(l => /^ws-/.test(String(l?.id || "")))) return h;
+    const ids = new Set(h.lifts.map(l => l?.id));
+    return {...h, lifts: h.lifts.map(l => {
+      const id = String(l?.id || "");
+      if (!/^ws-/.test(id) || ids.has(id.slice(3))) return l;
+      return {...l, id: id.slice(3)};
+    })};
+  });
+  const ed = {...(exerciseEdits || {})};
+  if (ed.anvil) {
+    const a = {...ed.anvil};
+    for (const k of Object.keys(a)) { if (!/^ws-/.test(k)) continue; if (!a[k.slice(3)]) a[k.slice(3)] = a[k]; delete a[k]; }
+    ed.anvil = a;
+  }
+  const order = {...(dayOrder || {})};
+  const drafts = {...(dayDrafts || {})};
+  for (const key of Object.keys(ROLLING_DEFAULTS)) {
+    delete order[key];
+    const d = drafts[key];
+    if (!d) continue;
+    const [pid, day] = key.split(":");
+    const ids = new Set(seedProgram(pid, Number(day), rolling).map(e => e.id));
+    const kept = d.filter(e => ids.has(e.id) || e.block === "Add-on");
+    if (kept.length && hasDraftWork(kept)) drafts[key] = kept; else delete drafts[key];
+  }
+  return { liftProgress: lp, history: hist, exerciseEdits: ed, dayOrder: order, dayDrafts: drafts };
+}
+/** v64: the saved on-screen ANVIL day → new layout. Moves still on the day keep their in-progress sets / skips; Add-ons stay
+ *  at the end; programmed lifts that left the day (and the weekly special) drop off the list (their progress is kept) —
+ *  unless they're mid-session, then they stay until this session is logged. */
+function rollingDayFromSaved(saved, seeded){
+  const byId = new Map((saved || []).map(e => [e.id, e]));
+  const ids = new Set(seeded.map(e => e.id));
+  const merged = seeded.map(se => {
+    const e = byId.get(se.id);
+    if (!e) return se;
+    const log = Array.isArray(e.setsLog) && e.setsLog.length === se.sets ? e.setsLog : se.setsLog;
+    return {...se, setsLog: log, skipped: !!e.skipped, ...(e.skipped && e.skipReason ? { skipReason: e.skipReason } : {}), ...(e.skipped && e.skipNote ? { skipNote: e.skipNote } : {})};
+  });
+  // Add-ons stay; so does a lift that left the day but has sets ticked right now (logged as normal, gone next time)
+  const extras = (saved || []).filter(e => !ids.has(e.id) && !isWeeklySpecial(e) && (e.block === "Add-on" || hasDraftWork([e])));
+  return [...merged, ...extras];
 }
 /** v57 { "anvil:0": [ids…] } — only string-array values kept. */
 function sanitizeDayOrder(o){
@@ -288,8 +359,9 @@ function saveState(){
     bodyWeightLog: state.bodyWeightLog || [],
     soundVolume: clampVolume(state.soundVolume), cuePack: normalizeCuePack(state.cuePack),
     mobility: mobilityBlob(),
-    loudCuesV33: true, anvilLayoutV38: true, anvilXrdlV49: true, neckIsoV50: true, anvilPsoasSitupV58: true, emberSplitV59: true, anvilPsoasDoubleV60: true, anvilWeeklySpecialV61: true,
+    loudCuesV33: true, anvilLayoutV38: true, anvilXrdlV49: true, neckIsoV50: true, anvilPsoasSitupV58: true, emberSplitV59: true, anvilPsoasDoubleV60: true, anvilWeeklySpecialV61: true, anvilRollingV64: true,
     weeklySpecial: sanitizeWeeklySpecial(state.weeklySpecial),
+    rolling: sanitizeRolling(state.rolling),
     dayDrafts: sanitizeDayDrafts(state.dayDrafts),
     exerciseEdits: sanitizeEdits(state.exerciseEdits),
     mobilityLevels: sanitizeMobLevels(state.mobilityLevels),
@@ -321,7 +393,8 @@ function backupPayload(){
     exerciseEdits: sanitizeEdits(state.exerciseEdits),
     mobilityLevels: sanitizeMobLevels(state.mobilityLevels),
     dayOrder: sanitizeDayOrder(state.dayOrder),
-    weeklySpecial: sanitizeWeeklySpecial(state.weeklySpecial), // v61
+    weeklySpecial: sanitizeWeeklySpecial(state.weeklySpecial), // v61 (inert since v64)
+    rolling: sanitizeRolling(state.rolling), anvilRollingV64: true, // v64
   };
 }
 
@@ -477,6 +550,8 @@ function applyBackup(raw){
         mobilityLevels: sanitizeMobLevels(raw.mobilityLevels), // v55; older backups have none → all Medium
         dayOrder: sanitizeDayOrder(raw.dayOrder), // v57
         ...(raw.weeklySpecial && typeof raw.weeklySpecial === "object" ? { weeklySpecial: sanitizeWeeklySpecial(raw.weeklySpecial), anvilWeeklySpecialV61: true } : {}), // v61
+        // v64: a v64+ backup carries its rolling slots; older backups get the v64 migration on load
+        ...(raw.anvilRollingV64 === true && raw.rolling && typeof raw.rolling === "object" ? { rolling: sanitizeRolling(raw.rolling), anvilRollingV64: true } : {}),
         ...(raw.mobility && typeof raw.mobility === "object" && Array.isArray(raw.mobility.exercises) ? { mobility: { active: raw.mobility.active === true, exercises: raw.mobility.exercises } } : {}),
       }));
       if (Array.isArray(raw.walks)) {

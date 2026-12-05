@@ -7,7 +7,7 @@ const ANVIL_PREVIEW = /\/(anvil-)?preview\//.test(location.pathname);
 const PREVIEW_PREFIX = "anvil-preview:";
 function K(key){ return ANVIL_PREVIEW ? PREVIEW_PREFIX + key : key; }
 const STORAGE = K("anvil_app_v3");
-const APP_VERSION = "anvil-v63";
+const APP_VERSION = "anvil-v64";
 const CUE_LOUDNESS = 2.4;
 const CUE_MAX_GAIN = 0.95;
 const SET_OPTS = [1,2,3,4,5];
@@ -120,7 +120,8 @@ function isWaveProgram(programId, ex){
 
 /** Upwards-only strength chain: a lift may not kg-progress past the next lift UP the chain. */
 const BALANCE_CHAINS = {
-  anvil: { row: "bench", bench: "squat", squat: "rdl" },
+  // v64: Squat left the ANVIL mains (now a rolling Focus option), so bench is capped by RDL directly; a rolled-in squat stays under RDL.
+  anvil: { row: "bench", bench: "rdl", squat: "rdl" },
   ember: { "em-press": "em-row", "em-row": "em-bench", "em-bench": "em-squat", "em-squat": "em-rdl" },
   titan: { "tp-press": "tp-row", "tp-row": "tp-bench", "tp-bench": "tp-squat", "tp-squat": "tp-rdl" },
 };
@@ -206,10 +207,14 @@ function balanceKgHold(programId, ex, nextWeight, sessionExs, progress){
     ceilingWeight: ceilW,
   };
 }
+/** v64 built-in rep ranges for band / high-rep moves (an Edit-sheet range still wins). */
+const WAVE_RANGE_BY_ID = { "band-add": [12, 20], "band-abd": [12, 20], "sl-band-thrust": [10, 16], "sl-bridge": [10, 16], "tib-raise": [15, 25] };
+/** Saved progress for a timed (seconds) lift must not be snapped onto rep rungs — judged from its built-in definition. */
+function isSecondsLiftId(pid, id){ const d = exerciseDefault(pid, id); return !!d && isPlankSeconds(d); }
 /** v51 per-exercise edits: wave rungs climb +2 reps from the range's low end to its top, then +kg and back to low. */
 function waveRepsFor(ex){
   const lo = Number.isInteger(ex?.repLow) ? ex.repLow : null, hi = Number.isInteger(ex?.repTop) ? ex.repTop : null;
-  if (lo == null && hi == null) return WAVE_REPS;
+  if (lo == null && hi == null) { const r = WAVE_RANGE_BY_ID[ex?.id]; if (!r) return WAVE_REPS; return waveRepsFor({repLow: r[0], repTop: r[1]}); }
   const low = lo ?? WAVE_REPS[0], top = Math.max(low, hi ?? WAVE_REPS[WAVE_REPS.length - 1]);
   const out = [];
   for (let r = low; r < top; r += 2) out.push(r);
@@ -260,8 +265,8 @@ function normalizeWaveTargets(){
   });
   for (const [id, p] of Object.entries(progress)) {
     if (!p || typeof p !== "object" || p.reps == null) continue;
-    if (id === "em-plank" || id === "em-heaves" || id === "tp-plank" || id === "tp-heaves" || NECK_IDS.has(id) || isWeeklySpecial(id) || /seconds/i.test(p.note||"")) continue;
-    const rungs = waveRepsFor(editFor(pid, id));
+    if (id === "em-plank" || id === "em-heaves" || id === "tp-plank" || id === "tp-heaves" || NECK_IDS.has(id) || isWeeklySpecial(id) || /seconds/i.test(p.note||"") || isSecondsLiftId(pid, id)) continue;
+    const rungs = waveRepsFor({id, ...editFor(pid, id)});
     if (rungs.includes(p.reps)) continue;
     progress[id] = {...p, reps: snapWaveRep(p.reps, rungs)};
     changed = true;
@@ -273,6 +278,15 @@ function normalizeWaveTargets(){
 /** v60 ANVIL Day B: double-leg psoas sit-up (both feet hooked, one set = both legs, no switch-sides). Id stays psoas-situp. */
 const PSOAS_DOUBLE_NAME = "Double-leg psoas sit-up";
 const PSOAS_DOUBLE_NOTE = "Lie on a bench or floor. Hook both feet (under a bar, KB, strap or partner). Knees slightly bent. Sit up by flexing at the hips, keep the back long; lower with control.";
+/** v64 ANVIL Day A single-leg work (superset pair) — slrdl is the v38 id, so any old Single-leg RDL progress comes back. */
+const SLRDL_NOTE = "Dumbbell or plate in the hand opposite the standing leg. Soft standing knee, hinge back with hips square and a flat back, free leg reaches long behind. Reps per side. Start light.";
+const PSOAS_SINGLE_NAME = "Single-leg psoas sit-up";
+const PSOAS_SINGLE_NOTE = "Lie on a bench. Hug one knee to the chest. Hook the working foot (KB handle, dumbbell, strap, or just hang). Sit up by flexing that hip; lower with control. Each side.";
+/** v64 band pair (Day B rolling): one band anchor, adduction then abduction back to back. */
+const BAND_ADD_NAME = "Banded standing adduction";
+const BAND_ADD_NOTE = "Band anchored low on the rack (ankle height), loop round the working ankle, stand side-on with the anchor beside you. Sweep the leg across in front of the standing leg, slow back. Each side. Same band anchor as abduction — do them back to back.";
+const BAND_ABD_NAME = "Banded standing abduction";
+const BAND_ABD_NOTE = "Same band anchor as adduction — just turn around so the anchor is on the other side. Sweep the working leg out to the side, tall torso, no lean, slow back. Each side.";
 function bb(id,name,sets,reps,rest,block,extra={}) {
   return {id,name,sets,reps,rest,weight: extra.weight ?? 20, block, ...extra};
 }
@@ -281,29 +295,26 @@ function bw(id,name,sets,reps,rest,block,extra={}) {
 }
 
 const PROGRAMS = [
-  {id:"anvil", name:"ANVIL", blurb:"2× week A/B. Wave 6→8→10→12 then +2.5kg. Cossack ladder on A; heaves on B.", days:[
+  {id:"anvil", name:"ANVIL", blurb:"2× week A/B · ~60 min. Fixed main lifts + rolling Focus slots (swap from the pool). Wave 6→8→10→12 then +2.5kg.", days:[
+    // v64: fixed mains, then the rolling Focus slots (defaults below; the live list is state.rolling — see seedProgram).
     {label:"A", exercises:[
-      bb("squat","Squat",3,8,120,"Day A"),
       bb("bench","Bench Press",3,8,120,"Day A"),
+      bw("neck","Neck isometric (4-way)",2,NECK_START,30,"Day A",{finisher:true,neckIso:true,note:NECK_NOTE,rolling:true}),
       bb("row","Bent over row",3,8,90,"Day A"),
-      bb("xrdl","Crossed-leg straight-leg forward fold / RDL",3,6,75,"Day A",{weight:5,bilateral:true,note:"Cross one leg in front, legs straight (soft knees), hinge to a flat-back fold. Reps per side — switch the cross. Bodyweight or light dumbbell."}),
       bw("cossack", COSSACK_STAGES[0].name, 3, COSSACK_STAGES[0].startReps, 45, "Day A", {
         bilateral:true, cossackLadder:true, levels: COSSACK_STAGES.map(s=>s.name), levelIndex:0,
         note: COSSACK_STAGES[0].note
       }),
-      bb("sgm","Seated good morning",3,8,90,"Day A",{cap:12,note:"Bar on upper back, sit tall, hinge from the hips. Soft knees."}),
-      bw("bext","Back extension (twist)",3,10,60,"Day A",{finisher:true,note:"Rise, rotate to one side at the top, alternate sides each rep; slow, pause at top. Bodyweight, no kg."}),
-      bw("neck","Neck isometric (4-way)",2,NECK_START,30,"Day A",{finisher:true,neckIso:true,note:NECK_NOTE}),
+      bb("slrdl","Single-leg RDL",3,8,75,"Day A",{weight:5,bilateral:true,cap:12,note:SLRDL_NOTE}),
+      bw("psoas-situp-single",PSOAS_SINGLE_NAME,3,8,45,"Day A",{bilateral:true,cap:12,note:PSOAS_SINGLE_NOTE}),
     ]},
     {label:"B", exercises:[
       bb("rdl","RDL",3,8,120,"Day B"),
       bb("ohp","Overhead press",3,8,90,"Day B"),
-      bw("lunge","Bulgarian split squat",3,8,75,"Day B",{cap:12,bilateral:true}),
-      bw("psoas-situp",PSOAS_DOUBLE_NAME,3,8,45,"Day B",{cap:12,bilateral:false,note:PSOAS_DOUBLE_NOTE}),
-      bw("lmr","Landmine rotation",3,8,60,"Day B",{cap:12,bilateral:true}),
       bw("heaves","Heaves",3,6,120,"Day B",{nocap:true,note:"Pull-ups or chin-ups. Clean reps; assist if needed."}),
-      bw("bext","Back extension (twist)",3,10,60,"Day B",{finisher:true,note:"Rise, rotate to one side at the top, alternate sides each rep; slow, pause at top. Bodyweight, no kg."}),
-      bw("neck","Neck isometric (4-way)",2,NECK_START,30,"Day B",{finisher:true,neckIso:true,note:NECK_NOTE}),
+      bw("lunge","Bulgarian split squat",3,8,75,"Day B",{cap:12,bilateral:true}),
+      bw("band-add",BAND_ADD_NAME,3,12,45,"Day B",{bilateral:true,cap:20,note:BAND_ADD_NOTE,rolling:true}),
+      bw("band-abd",BAND_ABD_NAME,3,12,45,"Day B",{bilateral:true,cap:20,note:BAND_ABD_NOTE,rolling:true}),
     ]},
   ]},
   {id:"titan", name:"TITAN PROTOCOL", blurb:"Marcus · junior ANVIL. A/B wave 6→8→10→12. Plate bench → bar at 10kg×12.", days:[
@@ -427,7 +438,9 @@ const LIBRARY = [
 
 /** v61 ANVIL Day B "Weekly special": one trial move at a time, 2 Day B sessions each, then the next (loops).
  *  Session ids are "ws-<key>" (logged to history, never progressed); "Keep it" adds <key> as a normal Day B lift. */
-const WS_PROGRAMS = { anvil: 1 }; // programId → day index that carries the slot
+// v64: the ANVIL Weekly special slot is retired — its moves live in the rolling Focus pool (ROLLING_POOL).
+// Kept inert (no program carries the slot) so old saves / backups with ws- ids or weeklySpecial still load.
+const WS_PROGRAMS = {}; // programId → day index that carries the slot
 const WS_SESSIONS = 2;
 const WEEKLY_SPECIALS = [
   { key:"copenhagen", def: bw("copenhagen","Copenhagen hold (short lever)",3,15,45,"Day B",{bilateral:true,cap:45,note:"Side plank with your top knee on a bench, bottom leg tucked under. Hips high, body straight. Seconds each side. Progress: mid lever (shin on the bench) → long lever (foot on the bench)."}) },
@@ -436,6 +449,60 @@ const WEEKLY_SPECIALS = [
   { key:"suitcase",   def: bb("suitcase","Suitcase hold (bar)",3,20,60,"Day B",{weight:20,bilateral:true,cap:45,note:"Hold a bar by the middle in one hand at your side. Stand tall, shoulders level — don’t lean. Seconds each side."}) },
   { key:"birddog-row",def: bb("birddog-row","Bird dog row",3,8,60,"Day B",{weight:5,bilateral:true,cap:12,note:"One hand and the same-side knee on a bench, opposite leg straight out behind. Row a plate or dumbbell to your hip with the free hand, hips square. Each side."}) },
 ];
+/** v64 ANVIL rolling Focus slots: each day = fixed mains + 1–3 rolling moves picked from ROLLING_POOL.
+ *  Progress (kg / reps / streak / history) lives per exercise id, so swapping a move out and back restores it. */
+const ROLLING_MIN = 1, ROLLING_MAX = 3;
+const ROLLING_DEFAULTS = { "anvil:0": ["neck"], "anvil:1": ["band-add", "band-abd"] };
+const wsDef = (key) => WEEKLY_SPECIALS.find(w => w.key === key).def;
+const ROLLING_POOL = [
+  bw("neck","Neck isometric (4-way)",2,NECK_START,30,"Focus",{finisher:true,neckIso:true,note:NECK_NOTE}),
+  bw("band-add",BAND_ADD_NAME,3,12,45,"Focus",{bilateral:true,cap:20,note:BAND_ADD_NOTE}),
+  bw("band-abd",BAND_ABD_NAME,3,12,45,"Focus",{bilateral:true,cap:20,note:BAND_ABD_NOTE}),
+  bb("sgm","Seated good morning",3,8,90,"Focus",{cap:12,note:"Bar on upper back, sit tall, hinge from the hips. Soft knees."}),
+  bw("sl-band-thrust","Standing single-leg banded hip thrust",3,10,45,"Focus",{bilateral:true,cap:16,note:"Band across the rack at waist height, drive hips forward into the band with the opposite knee driving up. Squeeze the glute at the top, slow back. Each side."}),
+  bb("xrdl","Crossed-leg straight-leg forward fold / RDL",3,6,75,"Focus",{weight:5,bilateral:true,note:"Cross one leg in front, legs straight (soft knees), hinge to a flat-back fold. Reps per side — switch the cross. Bodyweight or light dumbbell."}),
+  bb("squat","Squat",3,8,120,"Focus"),
+  bw("bext","Back extension (twist)",3,10,60,"Focus",{finisher:true,note:"Rise, rotate to one side at the top, alternate sides each rep; slow, pause at top. Bodyweight, no kg."}),
+  bw("lmr","Landmine rotation",3,8,60,"Focus",{cap:12,bilateral:true}),
+  ...["copenhagen", "sl-bridge", "tib-raise", "suitcase", "birddog-row"].map(k => ({...wsDef(k), block:"Focus"})),
+];
+const ROLLING_POOL_IDS = new Set(ROLLING_POOL.map(e => e.id));
+/** Supersets per program: [lead, partner] — partner is done in the lead's rest. Shown only when both are on the day. */
+const SUPERSETS = { anvil: [["bench", "neck"], ["slrdl", "psoas-situp-single"]] };
+function supersetLeadFor(pid, id){ const s = (SUPERSETS[pid] || []).find(([, b]) => b === id); return s ? s[0] : null; }
+/** { partner, lead: true|false } when ex has a superset partner on this list, else null. */
+function supersetFor(pid, id, exs){
+  for (const [a, b] of (SUPERSETS[pid] || [])) {
+    if (a !== id && b !== id) continue;
+    const other = a === id ? b : a;
+    const ex = (exs || []).find(e => e.id === other);
+    if (ex) return { partner: ex, lead: a === id };
+  }
+  return null;
+}
+function rollingDays(pid){ return Object.keys(ROLLING_DEFAULTS).filter(k => k.startsWith(pid + ":")).map(k => Number(k.split(":")[1])); }
+function mainIdsFor(pid, day){ const p = getProgram(pid); return new Set((p.days[day]?.exercises || []).filter(e => !e.rolling).map(e => e.id)); }
+/** The pool move as it runs in that day's slot (day block, rolling flag). */
+function rollingDef(id, pid, day){
+  const d = ROLLING_POOL.find(e => e.id === id);
+  if (!d) return null;
+  const label = getProgram(pid).days[day]?.label;
+  return {...d, block: label ? `Day ${label}` : d.block, rolling: true};
+}
+/** { "anvil:0": [ids], "anvil:1": [ids] } — every slotted day present; unknown / duplicate / main ids dropped;
+ *  1–3 per day (too few → the defaults). */
+function sanitizeRolling(o){
+  const out = {};
+  for (const [key, def] of Object.entries(ROLLING_DEFAULTS)) {
+    const [pid, d] = key.split(":");
+    const mains = mainIdsFor(pid, Number(d));
+    const v = (o && typeof o === "object" && !Array.isArray(o)) ? o[key] : null;
+    const ids = Array.isArray(v) ? [...new Set(v.filter(x => typeof x === "string" && ROLLING_POOL_IDS.has(x) && !mains.has(x)))].slice(0, ROLLING_MAX) : [];
+    out[key] = ids.length >= ROLLING_MIN ? ids : [...def];
+  }
+  return out;
+}
+function isRollingOn(pid, day, id){ return rollingIdsFor(pid, day).includes(id); }
 function isWeeklySpecial(ex){ return /^ws-/.test(String((ex && typeof ex === "object") ? ex.id : ex || "")); }
 function wsSpecialById(id){ const k = String(id||"").replace(/^ws-/, ""); return WEEKLY_SPECIALS.find(w => w.key === k) || null; }
 
@@ -545,10 +612,30 @@ function blankSets(n){ return Array.from({length:n},()=>({ok:false,miss:false}))
 function toExercise(d){
   return {...d, streak:0, failStreak:0, levelIndex: d.levels?.length ? (d.levelIndex??0) : d.levelIndex, setsLog: blankSets(d.sets)};
 }
-function seedProgram(id, day=0){
+/** The rolling ids for program:day — from `rolling` (or state.rolling), else the defaults. [] for programs without slots. */
+function rollingIdsFor(pid, day, rolling){
+  const key = `${pid}:${day}`;
+  if (!ROLLING_DEFAULTS[key]) return [];
+  const r = rolling !== undefined ? rolling : curRolling();
+  return sanitizeRolling(r)[key];
+}
+function curRolling(){ try { return typeof state !== "undefined" ? state?.rolling : undefined; } catch { return undefined; } }
+function seedProgram(id, day=0, rolling){
   const p = getProgram(id);
-  const d = p.days[Math.min(Math.max(0,day), p.days.length-1)];
-  return d.exercises.map(toExercise);
+  const di = Math.min(Math.max(0,day), p.days.length-1);
+  const d = p.days[di];
+  if (!ROLLING_DEFAULTS[`${p.id}:${di}`]) return d.exercises.map(toExercise);
+  // v64: fixed mains + this day's rolling Focus slots. A slot whose superset lead is on the day sits right after it.
+  let out = d.exercises.filter(e => !e.rolling).map(toExercise);
+  for (const rid of rollingIdsFor(p.id, di, rolling)) {
+    const def = rollingDef(rid, p.id, di);
+    if (!def) continue;
+    const lead = supersetLeadFor(p.id, rid);
+    const li = lead ? out.findIndex(e => e.id === lead) : -1;
+    if (li >= 0) out = [...out.slice(0, li + 1), toExercise(def), ...out.slice(li + 1)];
+    else out.push(toExercise(def));
+  }
+  return out;
 }
 function captureProgress(exs, prev={}){
   const next = {...prev};
@@ -701,6 +788,7 @@ function editFor(pid, id, edits){
 function exerciseDefault(pid, id){
   const prog = getProgram(pid);
   for (const d of prog.days) { const e = d.exercises.find(x => x.id === id); if (e) return e; }
+  if (rollingDays(pid).length) { const e = ROLLING_POOL.find(x => x.id === id); if (e) return e; } // v64 Focus pool
   for (const g of LIBRARY) { const e = g.lifts.find(x => x.id === id); if (e) return e; }
   if (MOBILITY_IDS.has(id)) return mobilityDef(id, mobLevelFor(id));
   for (const p of PROGRAMS) for (const d of p.days) { const e = d.exercises.find(x => x.id === id); if (e) return e; }

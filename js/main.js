@@ -104,6 +104,12 @@ document.getElementById("app").addEventListener("click", (e) => {
   }
   else if (act==="dismiss-hold") dismissBalanceHold();
   else if (act==="ws-keep") { const r = keepWeeklySpecial(); if (r) toast(`${r.kept} kept on Day B`, "Now a normal lift — the next weekly special takes the slot"); render(); }
+  else if (act==="roll-swap") openRollingPicker(state.dayIndex, btn.dataset.id, "none");
+  else if (act==="roll-set-swap") openRollingPicker(+btn.dataset.day, btn.dataset.id, "settings");
+  else if (act==="roll-add") openRollingPicker(+btn.dataset.day, null, "settings");
+  else if (act==="roll-remove") { if (removeRollingSlot(+btn.dataset.day, btn.dataset.id)) toast("Focus move removed", "Its progress is kept — add it back any time"); else toast(`Keep at least ${ROLLING_MIN} Focus move`); render(); }
+  else if (act==="roll-pick") chooseRolling(btn.dataset.id);
+  else if (act==="roll-close") closeRollingPicker();
   else if (act==="rom-yes") answerRom(true);
   else if (act==="rom-no") answerRom(false);
   else if (act==="rom-cancel") cancelRom();

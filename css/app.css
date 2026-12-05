@@ -293,3 +293,12 @@ main.has-tabs { padding-bottom: max(5.5rem, calc(env(safe-area-inset-bottom) + 4
 
 /* v62 chain allowance reminder */
 .chain-ahead { margin:.35rem 0 0; font-size:.85rem; font-weight:600; color:var(--warn); }
+
+/* v64 rolling Focus slots + supersets */
+.roll-badge { margin:0 0 .5rem; font-size:.8rem; display:flex; align-items:center; gap:.4rem; flex-wrap:wrap; }
+.roll-pill { background:var(--border); color:var(--fg); border:1px solid var(--primary); font-weight:800; letter-spacing:.06em; text-transform:uppercase; font-size:.7rem; padding:.15rem .5rem; border-radius:999px; }
+.ss-tag { color:var(--primary); font-weight:700; font-size:.8rem; }
+.ss-now { margin:.5rem 0 0; font-size:.9rem; color:var(--fg); }
+.ex-swap { min-height:2.75rem; padding:0 .75rem; border-radius:.75rem; font-size:.8rem; font-weight:700; color:var(--fg); border:1px solid var(--primary); background:transparent; }
+.roll-add { width:100%; margin-top:.4rem; min-height:2.75rem; border-radius:.75rem; font-weight:700; }
+.roll-choice { margin-bottom:.5rem; }
