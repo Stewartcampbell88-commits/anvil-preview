@@ -460,7 +460,6 @@ const ROLLING_POOL = [
   bw("band-abd",BAND_ABD_NAME,3,12,45,"Focus",{bilateral:true,cap:20,note:BAND_ABD_NOTE}),
   bb("sgm","Seated good morning",3,8,90,"Focus",{cap:12,note:"Bar on upper back, sit tall, hinge from the hips. Soft knees."}),
   bw("sl-band-thrust","Standing single-leg banded hip thrust",3,10,45,"Focus",{bilateral:true,cap:16,note:"Band across the rack at waist height, drive hips forward into the band with the opposite knee driving up. Squeeze the glute at the top, slow back. Each side."}),
-  bb("xrdl","Crossed-leg straight-leg forward fold / RDL",3,6,75,"Focus",{weight:5,bilateral:true,note:"Cross one leg in front, legs straight (soft knees), hinge to a flat-back fold. Reps per side — switch the cross. Bodyweight or light dumbbell."}),
   bb("squat","Squat",3,8,120,"Focus"),
   bw("bext","Back extension (twist)",3,10,60,"Focus",{finisher:true,note:"Rise, rotate to one side at the top, alternate sides each rep; slow, pause at top. Bodyweight, no kg."}),
   bw("lmr","Landmine rotation",3,8,60,"Focus",{cap:12,bilateral:true}),

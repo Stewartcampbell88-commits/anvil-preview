@@ -90,10 +90,14 @@ function load(){
     }
     // v64 rolling Focus slots (needed before seeding: the day list = mains + these)
     const rollingNeedsInit = raw.anvilRollingV64 !== true;
+    // v64 follow-up (Stewart): the crossed-leg RDL is replaced by Single-leg RDL — its stats move to slrdl (own one-shot flag,
+    // so phones that already opened the first v64 preview still get it).
+    const xrdlToSlrdl = raw.anvilXrdlToSlrdlV64 !== true;
     const rolling = sanitizeRolling(raw.rolling);
     const seeded = seedProgram(program.id, dayIndex, rolling);
     const seedById = Object.fromEntries(seeded.map(e => [e.id, e]));
     let baseExs = hydrate(raw.exercises) || seeded;
+    if (xrdlToSlrdl && program.id === "anvil" && Array.isArray(raw.exercises)) baseExs = renameXrdlList(baseExs) || baseExs;
     // Old TITAN was one full-body session — reseed when saved lifts don't match A/B ids
     if (program.id === "titan") {
       const seedIds = new Set(seeded.map(e => e.id));
@@ -241,6 +245,12 @@ function load(){
       liftProgress = m.liftProgress; historyOut = m.history; editsOut = m.exerciseEdits; dayOrder = m.dayOrder; dayDrafts = m.dayDrafts;
       if (program.id === "anvil") baseExs = rollingDayFromSaved(baseExs, seeded);
     }
+    let xrdlToSlrdlChanged = false;
+    if (xrdlToSlrdl) {
+      xrdlToSlrdlChanged = true;
+      const m = migrateXrdlToSlrdl({ liftProgress, history: historyOut, exerciseEdits: editsOut, dayDrafts });
+      liftProgress = m.liftProgress; historyOut = m.history; editsOut = m.exerciseEdits; dayDrafts = m.dayDrafts;
+    }
     // v61 Weekly special (ANVIL Day B): rotation state starts at move 1, session 1 (one-shot); the slot itself is
     // (re)built from that state on every load, so it is idempotent and never touches progress or the saved order.
     let weeklySpecial = sanitizeWeeklySpecial(raw.weeklySpecial);
@@ -279,7 +289,7 @@ function load(){
       state.exercises = withWeeklySpecial(applyProgress(withKeptSpecials(state.exercises, program.id, dayIndex), liftProgress, program.id, exerciseEdits), program.id, dayIndex);
       if (JSON.stringify(state.exercises.map(e => e.id)) !== before) wsChanged = true;
     }
-    if (wsChanged ||normalizeWaveTargets() || needsCueMigration || layoutChanged || xrdlChanged || neckChanged || psoasSitupChanged || emberSplitChanged || psoasDoubleChanged || rollingChanged) save();
+    if (wsChanged ||normalizeWaveTargets() || needsCueMigration || layoutChanged || xrdlChanged || neckChanged || psoasSitupChanged || emberSplitChanged || psoasDoubleChanged || rollingChanged || xrdlToSlrdlChanged) save();
     // Re-open Mobility if the app was closed mid-mobility (ANVIL only)
     if (raw.mobility?.active === true && program.id === "anvil") swapMobility(true);
   } catch (e) {
@@ -341,6 +351,58 @@ function rollingDayFromSaved(saved, seeded){
   const extras = (saved || []).filter(e => !ids.has(e.id) && !isWeeklySpecial(e) && (e.block === "Add-on" || hasDraftWork([e])));
   return [...merged, ...extras];
 }
+const SLRDL_NAME = "Single-leg RDL";
+/** An exercise list with the crossed-leg RDL (xrdl) turned into Single-leg RDL (slrdl) in the same slot.
+ *  If the list already has slrdl, the xrdl entry is dropped — unless slrdl has no sets ticked and xrdl does (then xrdl's
+ *  in-progress sets move onto slrdl). */
+function renameXrdlList(list){
+  if (!Array.isArray(list) || !list.some(e => e && e.id === "xrdl")) return list;
+  const sl = list.find(e => e && e.id === "slrdl");
+  const out = [];
+  for (const e of list) {
+    if (!e || e.id !== "xrdl") { out.push(e); continue; }
+    if (sl) {
+      if (!hasDraftWork([sl]) && hasDraftWork([e])) {
+        const i = out.indexOf(sl);
+        if (i >= 0) out[i] = {...sl, setsLog: Array.isArray(e.setsLog) && e.setsLog.length === sl.sets ? e.setsLog : sl.setsLog, skipped: !!e.skipped};
+      }
+      continue;
+    }
+    out.push({...e, id: "slrdl", name: SLRDL_NAME});
+  }
+  return out;
+}
+/** v64 follow-up, one-shot + idempotent (pure): ANVIL crossed-leg RDL (xrdl) → Single-leg RDL (slrdl).
+ *  xrdl is the more recent lift, so its progress (working kg / reps / streak) replaces any old slrdl progress; the xrdl key goes.
+ *  History: ANVIL xrdl lifts / skips become slrdl (a session that already has slrdl drops the duplicate xrdl); sessions keep date order.
+ *  ANVIL edits: xrdl → slrdl unless slrdl already has its own. Parked ANVIL drafts: xrdl entries renamed / de-duplicated. */
+function migrateXrdlToSlrdl({ liftProgress, history, exerciseEdits, dayDrafts }){
+  const lp = {...(liftProgress || {})};
+  if (lp.xrdl && typeof lp.xrdl === "object") lp.slrdl = {...lp.xrdl};
+  delete lp.xrdl;
+  const isAnvil = (pid) => !pid || pid === "anvil";
+  const remap = (arr) => {
+    const hasSl = arr.some(k => k?.id === "slrdl");
+    return hasSl ? arr.filter(k => k?.id !== "xrdl") : arr.map(k => k?.id === "xrdl" ? {...k, id: "slrdl", name: SLRDL_NAME} : k);
+  };
+  const hist = (Array.isArray(history) ? history : []).map(h => {
+    if (!h || !isAnvil(h.programId)) return h;
+    let o = h;
+    if (Array.isArray(h.lifts) && h.lifts.some(l => l?.id === "xrdl")) o = {...o, lifts: remap(h.lifts)};
+    if (Array.isArray(h.skips) && h.skips.some(k => k?.id === "xrdl")) o = {...o, skips: remap(h.skips)};
+    return o;
+  });
+  const ed = {...(exerciseEdits || {})};
+  if (ed.anvil && ed.anvil.xrdl) {
+    const a = {...ed.anvil};
+    if (!a.slrdl) a.slrdl = a.xrdl;
+    delete a.xrdl;
+    ed.anvil = a;
+  }
+  const drafts = {...(dayDrafts || {})};
+  for (const k of Object.keys(drafts)) if (k.startsWith("anvil:")) drafts[k] = renameXrdlList(drafts[k]);
+  return { liftProgress: lp, history: hist, exerciseEdits: ed, dayDrafts: drafts };
+}
 /** v57 { "anvil:0": [ids…] } — only string-array values kept. */
 function sanitizeDayOrder(o){
   const out = {};
@@ -359,7 +421,7 @@ function saveState(){
     bodyWeightLog: state.bodyWeightLog || [],
     soundVolume: clampVolume(state.soundVolume), cuePack: normalizeCuePack(state.cuePack),
     mobility: mobilityBlob(),
-    loudCuesV33: true, anvilLayoutV38: true, anvilXrdlV49: true, neckIsoV50: true, anvilPsoasSitupV58: true, emberSplitV59: true, anvilPsoasDoubleV60: true, anvilWeeklySpecialV61: true, anvilRollingV64: true,
+    loudCuesV33: true, anvilLayoutV38: true, anvilXrdlV49: true, neckIsoV50: true, anvilPsoasSitupV58: true, emberSplitV59: true, anvilPsoasDoubleV60: true, anvilWeeklySpecialV61: true, anvilRollingV64: true, anvilXrdlToSlrdlV64: true,
     weeklySpecial: sanitizeWeeklySpecial(state.weeklySpecial),
     rolling: sanitizeRolling(state.rolling),
     dayDrafts: sanitizeDayDrafts(state.dayDrafts),
@@ -395,6 +457,7 @@ function backupPayload(){
     dayOrder: sanitizeDayOrder(state.dayOrder),
     weeklySpecial: sanitizeWeeklySpecial(state.weeklySpecial), // v61 (inert since v64)
     rolling: sanitizeRolling(state.rolling), anvilRollingV64: true, // v64
+    anvilXrdlToSlrdlV64: true, // v64 follow-up: xrdl stats → slrdl
   };
 }
 
@@ -552,6 +615,8 @@ function applyBackup(raw){
         ...(raw.weeklySpecial && typeof raw.weeklySpecial === "object" ? { weeklySpecial: sanitizeWeeklySpecial(raw.weeklySpecial), anvilWeeklySpecialV61: true } : {}), // v61
         // v64: a v64+ backup carries its rolling slots; older backups get the v64 migration on load
         ...(raw.anvilRollingV64 === true && raw.rolling && typeof raw.rolling === "object" ? { rolling: sanitizeRolling(raw.rolling), anvilRollingV64: true } : {}),
+        // A backup exported after the xrdl → slrdl move keeps its flag, so an xrdl Add-on logged later isn't merged again
+        ...(raw.anvilXrdlToSlrdlV64 === true ? { anvilXrdlToSlrdlV64: true } : {}),
         ...(raw.mobility && typeof raw.mobility === "object" && Array.isArray(raw.mobility.exercises) ? { mobility: { active: raw.mobility.active === true, exercises: raw.mobility.exercises } } : {}),
       }));
       if (Array.isArray(raw.walks)) {
