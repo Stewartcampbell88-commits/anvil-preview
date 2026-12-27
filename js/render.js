@@ -152,7 +152,7 @@ function render(){
         ${sets}
         ${wsFoot}
         <div style="margin-top:.25rem;display:flex;justify-content:space-between;align-items:center">
-          <button class="ex-edit" data-act="edit-ex" data-i="${ei}" aria-label="Edit ${esc(ex.name)}">${I.pencil}<span>Edit</span></button>
+          <button class="ex-edit" data-act="edit-ex" data-i="${ei}" aria-label="Edit ${esc(ex.name)}">${I.pencil}<span>Edit</span></button>${form3dButtonHtml(ex)}
           <span style="display:flex;gap:.25rem;align-items:center">${ex.mobility || state.mobile ? "" : `<button class="icon-btn move-btn" data-act="move-ex" data-i="${ei}" data-d="-1" aria-label="Move ${esc(ex.name)} up"${ei===0?" disabled":""}>↑</button><button class="icon-btn move-btn" data-act="move-ex" data-i="${ei}" data-d="1" aria-label="Move ${esc(ex.name)} down"${ei===state.exercises.length-1?" disabled":""}>↓</button>`}<button class="skip${ex.skipped?" on":""}" data-act="skip" data-i="${ei}">${ex.skipped?"Unskip":"Skip"}</button></span>
         </div>
       </article>`;
@@ -166,7 +166,7 @@ function render(){
     state.exercises.map(ex=>`<div class="rm"><span style="font-size:.875rem;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(ex.name)}</span><span style="display:flex;gap:.25rem;flex-shrink:0"><button data-act="edit-ex" data-i="${state.exercises.indexOf(ex)}" aria-label="Edit ${esc(ex.name)}">Edit</button><button data-act="remove" data-id="${esc(ex.id)}" data-name="${esc(ex.name)}">Remove</button></span></div>`).join("")
   }</section>` : "";
 
-  const add = ui.panel==="add" ? `<section class="panel" data-list-panel="add"><p class="tiny">Add a lift</p>${
+  const add = ui.panel==="add" ? `<section class="panel" data-list-panel="add"><p class="tiny">Add a lift</p>${state.programId === "anvil" && !state.mobile ? `<button type="button" class="f3d-lib-link" data-act="open-3d-library">3D Library (${typeof TTF_CATALOG !== "undefined" ? TTF_CATALOG.length : 680}) — browse &amp; preview</button>` : ""}${
     LIBRARY.map(group => {
       const lifts = group.lifts.filter(l => !inSession.has(l.id));
       if (!lifts.length) return "";
@@ -185,7 +185,7 @@ function render(){
   }</section>` : "";
 
   const volPct = Math.round(clampVolume(state.soundVolume) * 100);
-  const settingsTab = ["program","sound","history","progress","guide","backup","about"].includes(ui.settingsTab) ? ui.settingsTab : "program";
+  const settingsTab = ["program","sound","history","progress","guide","library3d","backup","about"].includes(ui.settingsTab) && !(ui.settingsTab === "library3d" && state.programId !== "anvil") ? ui.settingsTab : "program";
   ui.settingsTab = settingsTab;
   let settingsDetail = "";
   if (settingsTab === "program") {
@@ -286,6 +286,8 @@ function render(){
         ${walks.length ? statRow([{ lab:"Total", val:String(Math.round(walkTotal)) }, { lab:"Walks", val:String(wk.bars.reduce((a, b) => a + b.n, 0)) }, { lab:"Avg/wk", val:fmtNum(walkTotal / wk.bars.length) }]) : ""}
         ${walks.length ? walkChart : `<p class="chart-empty">No walks yet — use the Walk tab.</p>`}
       </section>`;
+  } else if (settingsTab === "library3d") {
+    settingsDetail = render3dLibrary();
   } else if (settingsTab === "guide") {
     settingsDetail = renderHowToGuide();
   } else if (settingsTab === "backup") {
@@ -334,6 +336,7 @@ ${restorePinField(".6rem")}
     ["history","Session log"],
     ["progress","Progress"],
     ["guide","How-to"],
+    ...(state.programId === "anvil" ? [["library3d","3D Library"]] : []),
     ["backup","Backup"],
     ["about","About"],
   ].map(([tab,label]) => `<button type="button" data-act="settings-tab" data-tab="${tab}" class="${settingsTab===tab?"on":""}">${label}</button>`).join("");

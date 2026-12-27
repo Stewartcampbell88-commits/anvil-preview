@@ -1,4 +1,4 @@
-const CACHE = "anvil-v68";
+const CACHE = "anvil-v69";
 // The preview copy (/anvil-preview/, formerly /preview/) runs on the same origin as live, and Cache Storage is per origin: give it its own
 // cache names and make each flavour delete only its own old caches.
 const PREVIEW = /\/(anvil-)?preview\//.test(self.location.pathname);
@@ -7,16 +7,19 @@ const mine = (k) => PREVIEW ? k.startsWith("anvil-preview-") : !k.startsWith("an
 const SHELL = [
   "./",
   "./index.html",
-  "./css/app.css?v=anvil-v68",
-  "./js/core.js?v=anvil-v68",
-  "./js/walk.js?v=anvil-v68",
-  "./js/audio.js?v=anvil-v68",
-  "./js/state.js?v=anvil-v68",
-  "./js/session.js?v=anvil-v68",
-  "./js/progress.js?v=anvil-v68",
-  "./js/render.js?v=anvil-v68",
-  "./js/howto.js?v=anvil-v68",
-  "./js/main.js?v=anvil-v68",
+  "./css/app.css?v=anvil-v69",
+  "./js/core.js?v=anvil-v69",
+  "./js/walk.js?v=anvil-v69",
+  "./js/audio.js?v=anvil-v69",
+  "./js/state.js?v=anvil-v69",
+  "./js/session.js?v=anvil-v69",
+  "./js/progress.js?v=anvil-v69",
+  "./js/render.js?v=anvil-v69",
+  "./js/howto.js?v=anvil-v69",
+  "./js/main.js?v=anvil-v69",
+  "./js/vendor/talktofit-catalog.js?v=anvil-v69",
+  "./js/form3d.js?v=anvil-v69",
+  "./js/vendor/talktofit-player.js?v=anvil-v69",
   "./manifest.json",
   "./icon-192.png",
   "./icon-512.png",
@@ -39,7 +42,7 @@ self.addEventListener("install", (event) => {
   self.skipWaiting();
 });
 self.addEventListener("activate", (event) => {
-  event.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME && mine(k)).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+  event.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME && mine(k) && !k.startsWith("anvil-3d-assets-")).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 self.addEventListener("message", (event) => {
   if (event.data && event.data.type === "SKIP_WAITING") self.skipWaiting();

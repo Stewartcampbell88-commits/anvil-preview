@@ -54,7 +54,10 @@ document.getElementById("app").addEventListener("click", (e) => {
   else if (act==="run-why") runSkipReason(btn.dataset.r);
   else if (act==="run-close") { stopRoutine(); render(); }
   else if (act==="program") { setProgram(btn.dataset.id, 0); stopRest(); ui.panel="none"; toast(`${getProgram(btn.dataset.id).name} loaded`); render(); }
-  else if (act==="settings-tab") { const tab=btn.dataset.tab; if (["program","sound","history","progress","guide","backup","about"].includes(tab)) { ui.settingsTab=tab; render(); } }
+  else if (act==="settings-tab") { const tab=btn.dataset.tab; if (["program","sound","history","progress","guide","library3d","backup","about"].includes(tab)) { ui.settingsTab=tab; render(); } }
+  else if (act==="form3d") { open3dForm(btn.dataset.ttf); }
+  else if (act==="form3d-lib") { open3dForm(btn.dataset.ttf, { fromLibrary: true }); }
+  else if (act==="open-3d-library") { ui.panel="settings"; ui.settingsTab="library3d"; render(); }
   else if (act==="main-tab") {
     const tab = btn.dataset.tab;
     if (tab === "workout" || tab === "walk") {
