@@ -15,18 +15,20 @@ function renderTimerOnly(){
     el.textContent = (ui.remain>0 && ui.remain<=3 && !ui.isGo) ? String(ui.remain) : (ui.isGo ? "GO" : "");
   });
   const bar = document.getElementById("timer-bar-label");
-  if (bar) bar.textContent = (ui.running || ui.remain>0) ? `${restModeWord()} · ${active?.name??""}` : (active?.name??"");
+  if (bar) bar.textContent = ui.hold?.workout ? whFullLabel() : (ui.running || ui.remain>0) ? `${restModeWord()} · ${active?.name??""}` : (active?.name??"");
   document.querySelectorAll("[data-switch-lab]").forEach(el => { el.textContent = restModeLabel(); });
 }
 
 function restModeWord(){ return ui.restMode === "switch" ? "Switch sides" : ui.restMode === "hold" ? "Hold" : "Rest"; }
 function restModeLabel(){
+  if (ui.hold?.workout) return whFullLabel();
   if (ui.restMode === "switch") return ui.isGo ? "Side 2 — go" : "Switch sides";
   if (ui.restMode === "hold") { const ex = state.exercises[ui.hold?.ei]; return ex?.bilateral ? `Hold · side ${ui.hold.side}` : "Hold"; }
   return "";
 }
 function exNameHtml(ex, ei){ return `<span class="ex-name" data-act="howto" data-i="${ei}" role="button" tabindex="0" aria-label="How to do ${esc(ex.name)}">${esc(ex.name)}<i class="ex-info" aria-hidden="true">i</i></span>`; }
 function render(){
+  if (ui.hold?.workout) whValidate();
   applyAnvilTheme();
   const program = getProgram(state.programId);
   const ci = currentIndex(state.exercises);
@@ -79,9 +81,10 @@ function render(){
     }
 
     const tight = ex.sets > 3;
-    const loggedCue = isActive && ui.remain>0 && ui.remain<=3 && !ui.isGo ? String(ui.remain) : (isActive && ui.isGo ? "GO" : "");
-    const remainText = isActive ? timeText : fmtTime(ex.rest);
-    const tClass = isActive ? timeClass : "";
+    const showTimer = ui.hold?.workout ? ex.id === ui.hold.id : isActive;
+    const loggedCue = showTimer && ui.remain>0 && ui.remain<=3 && !ui.isGo ? String(ui.remain) : (showTimer && ui.isGo ? "GO" : "");
+    const remainText = showTimer ? timeText : fmtTime(ex.rest);
+    const tClass = showTimer ? timeClass : "";
     const level = ex.levels?.length ? ex.levels[ex.levelIndex??0] : null;
     const wNeg = Number(ex.weight) < 0;
     const weightCtrl = `<button class="icon-btn" data-act="weight" data-i="${ei}" data-d="-${kgStepFor(ex)}" aria-label="Decrease weight">${I.minus}</button>
@@ -111,7 +114,7 @@ function render(){
       const isLast = si === ex.setsLog.length - 1;
       const half = !log.ok && !log.miss && log.half;
       const setLab = half ? "Side 2" : (isLast && amrap) ? "AMRAP" : String(si+1);
-      const setAria = (half ? "Side 1 done, tap after side 2. " : "") + ((isLast && amrap) ? "AMRAP last set" : ("Set " + (si+1)));
+      const setAria = (half ? (usesWorkoutHold(ex) ? "Side 1 done, tap to start side 2. " : "Side 1 done, tap after side 2. ") : "") + ((isLast && amrap) ? "AMRAP last set" : ("Set " + (si+1)));
       return `<div class="set ${cls}">
         <button type="button" class="set-hit" data-act="set" data-i="${ei}" data-s="${si}" aria-label="${setAria}">
           <span class="set-label">${setLab}</span>${hit}
@@ -146,9 +149,10 @@ function render(){
         </div>
         ${mobImg}
         <div class="weight">${load}</div>
-        ${isActive && !(ex.mobility && ui.run)?`<div class="rest-box${ui.restMode==="switch"?" switching":""}"><p class="switch-lab" data-switch-lab>${restModeLabel()}</p><p class="cue" data-cue>${loggedCue}</p><p class="big ${tClass}" data-timer style="font-size:3rem">${remainText}</p>
-          <div class="split" style="justify-content:center;margin-top:.625rem"><button class="icon-btn" data-act="rest" data-d="-15" aria-label="Minus 15 seconds">−</button>
-          <button class="icon-btn" data-act="rest" data-d="15" aria-label="Plus 15 seconds">+</button></div></div>`:""}
+        ${usesWorkoutHold(ex) && !ex.skipped ? `<p class="note" data-hold-hint style="margin:.5rem 0">Tap a set: 5s Get ready, then the hold timer ${isNeckIso(ex) ? "runs all 4 directions" : ex.bilateral ? "runs side 1, switches sides, then side 2" : "counts down"}. At zero the set ticks off and rest starts. Tap again to stop early; tap during Get ready to cancel.</p>` : ""}
+        ${showTimer && !(ex.mobility && ui.run)?`<div class="rest-box${ui.restMode==="switch"?" switching":""}"><p class="switch-lab" data-switch-lab>${ui.hold?.workout ? esc(restModeLabel()) : restModeLabel()}</p><p class="cue" data-cue>${loggedCue}</p><p class="big ${tClass}" data-timer style="font-size:3rem">${remainText}</p>
+          ${ui.hold?.workout ? `<p class="tiny" style="text-align:center;margin:.5rem 0 0">${ui.hold.phase === "hold" ? "Tap the same set to stop early and log your seconds" : ui.hold.phase === "ready" ? "Tap the same set to cancel" : "Tap the same set to stop the timer"}</p>` : `<div class="split" style="justify-content:center;margin-top:.625rem"><button class="icon-btn" data-act="rest" data-d="-15" aria-label="Minus 15 seconds">−</button>
+          <button class="icon-btn" data-act="rest" data-d="15" aria-label="Plus 15 seconds">+</button></div>`}</div>`:""}
         ${sets}
         ${wsFoot}
         <div style="margin-top:.25rem;display:flex;justify-content:space-between;align-items:center">
@@ -438,10 +442,10 @@ ${restorePinField(".5rem")}
 
   const workoutBody = `
     ${days}
-    ${timerOn?`<div class="timer-bar"><div><p class="note" id="timer-bar-label" style="margin:0">${esc((ui.running||ui.remain>0)?`${restModeWord()} · ${active?.name??""}`:(active?.name??""))}</p>
+    ${timerOn?`<div class="timer-bar"><div><p class="note" id="timer-bar-label" style="margin:0">${esc(ui.hold?.workout ? whFullLabel() : (ui.running||ui.remain>0)?`${restModeWord()} · ${active?.name??""}`:(active?.name??""))}</p>
       <p class="big ${timeClass}" data-timer style="font-size:1.875rem">${timeText}</p></div>
-      <div style="display:flex;gap:.375rem"><button class="icon-btn" data-act="rest" data-d="-15">−</button>
-      <button class="icon-btn" data-act="rest" data-d="15">+</button></div></div>`:""}
+      ${ui.hold?.workout ? "" : `<div style="display:flex;gap:.375rem"><button class="icon-btn" data-act="rest" data-d="-15">−</button>
+      <button class="icon-btn" data-act="rest" data-d="15">+</button></div>`}</div>`:""}
     ${updateBanner}
     ${restoreBanner}
     ${hint}
@@ -571,7 +575,9 @@ function renderEditSheet(d, ex){
   body += sec("Rest") + stepper("rest", "Rest between sets", restTxt, "15 s steps");
   if (k.work) body += stepper("workSec", "Work timer", `${d.workSec}s`, ex.bilateral && !ex.alternating ? "per side · Start routine" : "whole move · Start routine");
   if (k.switch) body += stepper("switchSec", "Switch sides timer", d.switchSec ? `${d.switchSec}s` : "Off", "after side 1 · 0 = off")
-    + `<p class="edit-hint">Tap the set after side 1 → short countdown + cue to switch. Tap again after side 2 → set logged, normal rest.</p>`;
+    + (usesWorkoutHold(ex)
+        ? `<p class="edit-hint">The hold timer runs side 1 → Switch sides → side 2. 0 = no switch timer, but side 2 still gets 5s Get ready.</p>`
+        : `<p class="edit-hint">Tap the set after side 1 → short countdown + cue to switch. Tap again after side 2 → set logged, normal rest.</p>`);
   if (k.names) {
     body += sec("Name and cues") + `<label class="edit-field">Name<input data-edit-name type="text" maxlength="${EDIT_NAME_MAX}" value="${esc(d.name)}" autocomplete="off" enterkeyhint="done"></label>
       <label class="edit-field">Notes / cues<textarea data-edit-note rows="3" maxlength="${EDIT_NOTE_MAX}" placeholder="e.g. Brace, slow down">${esc(d.note)}</textarea></label>
@@ -647,8 +653,15 @@ function renderHowToGuide(){
       "− / + dial that set’s reps — going below the target marks it failed (red).",
       "Leave a lift blank or skip — it won’t count.",
     ])}
+    ${sec("Timed holds", [
+      "Plank, Dead hang, Copenhagen hold and Neck isometric: tap an open set → 5s Get ready → the hold counts down for that set’s seconds.",
+      "A cue sounds when the hold starts and at 3-2-1. At zero the set ticks off and normal rest starts.",
+      "Copenhagen hold: side 1 → Switch sides → side 2. Neck isometric: one set = forward → left → back → right, with 3s to change direction.",
+      "Tap the same set during a hold to stop early → logs whole seconds held (lowest side or direction). Below target = failed (red).",
+      "Tap during Get ready to cancel without logging. Tap a completed set to clear it.",
+    ])}
     ${sec("“Each side” lifts", [
-      "First tap = side 1 done → short Switch sides countdown.",
+      "Rep lifts: first tap = side 1 done → short Switch sides countdown.",
       "Tap again after side 2 to log the set.",
       "Switch time is in ✏️ Edit (0 = off).",
     ])}

@@ -109,6 +109,12 @@ function bumpLevel(ei, d){
 }
 /** Toggle skip. Skipping can carry a reason id (SKIP_REASONS) + note for "other"; unskipping clears both. */
 function skipExercise(ei, reason, note){
+  if (ui.hold?.workout) {
+    const id = state.exercises[ei]?.id;
+    if (ui.hold.id === id) restTick();
+    if (ui.hold?.workout && ui.hold.id === id) stopRest();
+    ei = state.exercises.findIndex(e => e.id === id);
+  }
   state.exercises = state.exercises.map((ex,i) => {
     if (i!==ei) return ex;
     const { skipReason, skipNote, ...rest } = ex;
@@ -137,8 +143,9 @@ function chooseSkipReason(reason){
   afterSkipToggle(ask.ei);
 }
 function cancelSkip(){ ui.skipAsk = null; ui.panel = "none"; render(); }
-function afterSkipToggle(ei){ if (ei===currentIndex(state.exercises)) { stopRest(); render(); } }
+function afterSkipToggle(ei){ if (ui.hold?.workout) { render(); return; } if (ei===currentIndex(state.exercises)) { stopRest(); render(); } }
 function resetChecks(){
+  whCancel();
   if (typeof stopRoutine === "function" && ui.run) stopRoutine();
   state.exercises = state.exercises.map(({skipReason, skipNote, ...ex}) => ({...ex, skipped:false, setsLog: blankSets(ex.sets)}));
   clearExpandedEx();
@@ -200,6 +207,7 @@ function dayWithDraft(pid, day, progress){
   return out;
 }
 function setProgram(id, dayIndex=0){
+  if (ui.hold?.workout) { restTick(); whCancel(); }
   if (state.mobile) { swapMobility(false); stopRest(); }
   const program = getProgram(id);
   const day = Math.min(Math.max(0, dayIndex), program.days.length-1);
@@ -214,6 +222,7 @@ function setProgram(id, dayIndex=0){
 }
 /** opts.fresh: the day being left was just logged — don't park it (logging clears that day's draft). */
 function setDay(dayIndex, opts = {}){
+  if (ui.hold?.workout) { restTick(); whCancel(); }
   if (state.mobile) { swapMobility(false); stopRest(); }
   const program = getProgram(state.programId);
   const day = Math.min(Math.max(0, dayIndex), program.days.length-1);
@@ -674,6 +683,7 @@ function logSession(opts = {}){
     return {...ex, streak, failStreak:0, reps, weight, levelIndex, setsLog: blankSets(ex.sets)};
   });
   if (dry) return romAsks;
+  whCancel();
   state.exercises = exercises;
   if (wsHasSlot(programId, state.dayIndex)) {
     advanceWeeklySpecial(programId);
@@ -759,20 +769,35 @@ let restEndAt = 0;
 function restLeft(){ return Math.max(0, Math.ceil((restEndAt - Date.now()) / 1000)); }
 function restTick(){
   if (!ui.running || !restEndAt) return;
+  if (ui.hold?.workout) {
+    let guard = 0;
+    while (ui.hold?.workout && Date.now() >= ui.hold.endAt && guard++ < 50) advanceHold();
+    if (ui.hold?.workout) whValidate();
+    if (!ui.running || !restEndAt) return;
+    // A completed hold may have started a rest that also finished while the phone was locked.
+  }
   const r = restLeft();
   if (r <= 0) { clearTick(); restEndAt = 0; onTimerEnd(); return; }
   if ((r===3||r===2||r===1) && lastCue !== r) { lastCue = r; cueCountdown(r); if (navigator.vibrate) navigator.vibrate(80); }
   if (r !== remainVal) { remainVal = r; ui.remain = r; renderTimerOnly(); }
 }
+let whStarting = null;
 function startRest(sec, mode){
   clearTick(); lastCue = -1; ui.isGo = false; remainVal = sec; ui.remain = sec; ui.running = true;
-  ui.restMode = (mode === "switch" || mode === "hold") ? mode : "rest";
+  ui.restMode = (mode === "switch" || mode === "hold" || mode === "ready") ? mode : "rest";
   restEndAt = Date.now() + sec * 1000;
+  if (ui.hold?.workout) ui.hold = null;
+  if (whStarting) {
+    ui.hold = whStarting;
+    restEndAt = whStarting.endAt;
+  }
   render();
   tick = setInterval(restTick, 250);
 }
 function stopRest(){ clearTick(); restEndAt = 0; ui.running=false; ui.remain=0; remainVal=0; ui.isGo=false; ui.restMode="rest"; ui.hold=null; }
 function adjustRest(d){
+  // v70: −15/+15 adjust rest only. A workout hold must count real holding time.
+  if (ui.hold?.workout) return;
   if (ui.running && tick && restEndAt) {
     const next = Math.max(5, restLeft() + d);
     restEndAt = Date.now() + next * 1000;
@@ -801,6 +826,8 @@ function bumpSetReps(ei, si, delta){
     });
     return {...ex, setsLog:log};
   });
+  const wh = ui.hold?.workout && ui.hold;
+  if (wh && wh.id === ex0.id && wh.si === si && wh.phase === "ready" && !wh.began) wh.seconds = whSeconds(ei, si);
   save(); render();
 }
 /** v52: first tap on a single-side set = side 1 done (set stays open, marked half). No pass/fail, no progression. */
@@ -819,7 +846,37 @@ function onMark(ei, si){
     return;
   }
   const ex0 = state.exercises[ei];
-  const before = ex0.setsLog[si];
+  const before = ex0?.setsLog?.[si];
+  if (!state.mobile && ex0 && before) {
+    const tappedId = ex0.id;
+    const pending = ui.hold?.workout && ui.hold;
+    const wasOpen = !before.ok && !before.miss;
+    if (pending) {
+      restTick();
+      // Catching up may have finished this very set while the phone was locked: don't turn that into a clear.
+      const nowSet = state.exercises[ei]?.setsLog?.[si];
+      if (wasOpen && pending.id === tappedId && pending.si === si && nowSet && (nowSet.ok || nowSet.miss)) return;
+    }
+    const ex = state.exercises[ei];
+    const cur = ex.setsLog[si];
+    const h = ui.hold?.workout && ui.hold;
+    if (h) {
+      if (h.id === ex.id && h.si === si) { whStopByTap(); return; }
+      // Clearing a completed set leaves another running hold alone. Any other open set replaces it without logging it.
+      if (!cur.ok && !cur.miss) stopRest();
+    }
+    if (!cur.ok && !cur.miss && !ex.skipped && usesWorkoutHold(ex)) {
+      const h0 = {
+        workout:true, ei, si, id:ex.id, programId:state.programId, dayIndex:state.dayIndex,
+        level:ex.levelIndex ?? 0, seconds:whSeconds(ei, si), target:ex.reps,
+        kind:isNeckIso(ex) ? "neck" : ex.bilateral ? "bilateral" : "single",
+        side:1, done:[], began:false,
+      };
+      if (h0.kind === "bilateral" && cur.half) { h0.side = 2; h0.done = [h0.seconds]; h0.resumed = true; }
+      whPhase(h0, "ready", WORKOUT_READY_SEC, Date.now());
+      return;
+    }
+  }
   const starting = !before.ok && !before.miss;
   // v53 timed mobility move: tap starts the hold countdown (tap again during it = done now)
   if (ex0.mobility && ex0.timed && !ex0.skipped) {
@@ -1103,8 +1160,129 @@ function exitMobility(){
   save(); render();
   return true;
 }
+// ---- v70 workout hold timer (memory only: stored sets keep their existing shape) ----
+const WORKOUT_READY_SEC = 5, NECK_CHANGE_SEC = 3;
+const NECK_DIRECTIONS = ["Forward", "Left", "Back", "Right"];
+function usesWorkoutHold(ex){
+  return !!ex && !state.mobile && !ex.mobility && isPlankSeconds(ex);
+}
+function whSeconds(ei, si){
+  const ex = state.exercises[ei];
+  const v = ex.setsLog[si].reps ?? ex.reps;
+  return Math.max(0, Number(v) || 0);
+}
+function whIndex(h){
+  if (!h || state.mobile || state.programId !== h.programId || state.dayIndex !== h.dayIndex) return -1;
+  const ei = state.exercises.findIndex(e => e.id === h.id);
+  const ex = state.exercises[ei], set = ex?.setsLog?.[h.si];
+  if (!ex || !set || ex.skipped || set.ok || set.miss || !usesWorkoutHold(ex)) return -1;
+  if ((ex.levelIndex ?? 0) !== h.level || ex.reps !== h.target) return -1;
+  const kind = isNeckIso(ex) ? "neck" : ex.bilateral ? "bilateral" : "single";
+  return kind === h.kind ? ei : -1;
+}
+function whValidate(){
+  const h = ui.hold?.workout && ui.hold;
+  if (!h) return;
+  const ei = whIndex(h);
+  if (ei < 0) stopRest(); else h.ei = ei;
+}
+function whCancel(){
+  if (ui.hold?.workout) stopRest();
+}
+function whPhase(h, phase, sec, at){
+  h.phase = phase;
+  h.phaseAt = at;
+  h.endAt = at + sec * 1000;
+  whStarting = h;
+  try { startRest(sec, phase === "hold" ? "hold" : phase === "switch" ? "switch" : "ready"); }
+  finally { whStarting = null; }
+  // Show the actual remaining time when catching up after a locked screen.
+  if (Date.now() - at > 250) {
+    remainVal = ui.remain = restLeft();
+    renderTimerOnly();
+  }
+}
+function whPhaseName(h = ui.hold){
+  if (!h) return "";
+  if (h.phase === "hold") {
+    if (h.kind === "neck") return "Hold · " + NECK_DIRECTIONS[h.side - 1];
+    return h.kind === "bilateral" ? `Hold side ${h.side}` : "Hold";
+  }
+  const next = h.kind === "neck" ? NECK_DIRECTIONS[h.side - 1] : h.kind === "bilateral" ? `side ${h.side}` : "";
+  if (h.phase === "switch") return "Switch sides → side 2";
+  if (h.phase === "change") return `Change direction → ${next}`;
+  return next ? `Get ready → ${next}` : "Get ready";
+}
+function whFullLabel(h = ui.hold){
+  return `${whPhaseName(h)} · ${state.exercises[h.ei]?.name ?? ""} · Set ${h.si + 1}`;
+}
+function whBeginHold(h, at, silent){
+  h.began = true;
+  if (h.resumed && h.done.length) { h.done[0] = h.seconds; h.resumed = false; }
+  whPhase(h, "hold", h.seconds, at);
+  if (!silent) {
+    cueHoldStart();
+    if (navigator.vibrate) navigator.vibrate(60);
+  }
+}
+function whAdvance(){
+  const h = ui.hold;
+  const ei = whIndex(h);
+  if (ei < 0) { stopRest(); render(); return; }
+  h.ei = ei;
+  const ex = state.exercises[ei];
+  const at = h.endAt;
+  const silent = Date.now() - at > 1500;
+  if (h.phase !== "hold") { startHold(ei, h.si, h.side); return; }
+  h.done.push(h.seconds);
+  const parts = h.kind === "neck" ? 4 : h.kind === "bilateral" ? 2 : 1;
+  if (h.side < parts) {
+    h.side += 1;
+    if (h.kind === "bilateral") {
+      // Keep the hold attached while marking half.
+      markHalf(ei, h.si);
+      if (ui.hold !== h) return;
+      const sw = switchSecFor(state.exercises[ei]);
+      if (sw > 0) whPhase(h, "switch", sw, at);
+      else whPhase(h, "ready", WORKOUT_READY_SEC, at);
+    } else whPhase(h, "change", NECK_CHANGE_SEC, at);
+    if (!silent) {
+      cueSwitch();
+      if (navigator.vibrate) navigator.vibrate([120,60,120]);
+    }
+    return;
+  }
+  whFinish(Math.min(...h.done), at, silent);
+}
+function whFinish(seconds, at, silent){
+  const h = ui.hold, ei = whIndex(h);
+  stopRest();
+  if (ei < 0) { render(); return; }
+  state.exercises = state.exercises.map((ex, i) => i !== ei ? ex : {...ex, setsLog: ex.setsLog.map((x, j) => j === h.si ? {...x, reps:seconds} : x)});
+  const justFinished = markSet(ei, h.si);
+  if (!silent) { cueComplete(); if (navigator.vibrate) navigator.vibrate([120,60,120]); }
+  const rest = state.exercises[ei].rest;
+  startRest(rest);
+  restEndAt = at + rest * 1000;
+  remainVal = ui.remain = restLeft();
+  if (restLeft() <= 0 && Date.now() > at) restTick();
+  else render();
+  if (justFinished) scheduleJumpToNextIncomplete();
+}
+function whStopByTap(){
+  const h = ui.hold;
+  if (!h?.workout) return;
+  // Initial Get ready cancels without logging. Between sides/directions, stop without logging a completed set either;
+  // a completed first side stays marked half and can be resumed.
+  if (h.phase !== "hold") { stopRest(); render(); return; }
+  const held = Math.max(0, Math.min(h.seconds, Math.floor((Date.now() - h.phaseAt) / 1000)));
+  whFinish(Math.min(...h.done, held), Date.now(), true);
+}
+
 /** Timed hold (side 1 / 2) for a mobility move: countdown with the usual 3-2-1 cues. */
 function startHold(ei, si, side){
+  const wh = ui.hold?.workout && ui.hold;
+  if (wh) { whBeginHold(wh, wh.endAt, Date.now() - wh.endAt > 1500); return; }
   const ex = state.exercises[ei]; if (!ex) return;
   startRest(Math.max(1, Number(ex.reps) || 1), "hold");
   ui.hold = { ei, si, side };
@@ -1114,6 +1292,7 @@ function startHold(ei, si, side){
 }
 /** Hold finished (or tapped early): side 1 → switch sides → side 2 hold; last side → set done + short rest. */
 function advanceHold(){
+  if (ui.hold?.workout) { whAdvance(); return; }
   const h = ui.hold; ui.hold = null;
   const ex = h && state.exercises[h.ei];
   if (!ex) { cueGo(); return; }
@@ -1130,6 +1309,7 @@ function advanceHold(){
   if (justFinished) scheduleJumpToNextIncomplete();
 }
 function onTimerEnd(){
+  if (ui.hold?.workout) { advanceHold(); return; }
   const h = ui.hold;
   if (h && ui.restMode === "hold") { advanceHold(); return; }
   if (h && ui.restMode === "switch" && h.side === 2 && state.exercises[h.ei]?.timed) { startHold(h.ei, h.si, 2); return; }
