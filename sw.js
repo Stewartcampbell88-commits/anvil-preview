@@ -1,4 +1,4 @@
-const CACHE = "anvil-v70";
+const CACHE = "anvil-v71";
 // The preview copy (/anvil-preview/, formerly /preview/) runs on the same origin as live, and Cache Storage is per origin: give it its own
 // cache names and make each flavour delete only its own old caches.
 const PREVIEW = /\/(anvil-)?preview\//.test(self.location.pathname);
@@ -7,19 +7,19 @@ const mine = (k) => PREVIEW ? k.startsWith("anvil-preview-") : !k.startsWith("an
 const SHELL = [
   "./",
   "./index.html",
-  "./css/app.css?v=anvil-v70",
-  "./js/core.js?v=anvil-v70",
-  "./js/walk.js?v=anvil-v70",
-  "./js/audio.js?v=anvil-v70",
-  "./js/state.js?v=anvil-v70",
-  "./js/session.js?v=anvil-v70",
-  "./js/progress.js?v=anvil-v70",
-  "./js/render.js?v=anvil-v70",
-  "./js/howto.js?v=anvil-v70",
-  "./js/main.js?v=anvil-v70",
-  "./js/vendor/talktofit-catalog.js?v=anvil-v70",
-  "./js/form3d.js?v=anvil-v70",
-  "./js/vendor/talktofit-player.js?v=anvil-v70",
+  "./css/app.css?v=anvil-v71",
+  "./js/core.js?v=anvil-v71",
+  "./js/walk.js?v=anvil-v71",
+  "./js/audio.js?v=anvil-v71",
+  "./js/state.js?v=anvil-v71",
+  "./js/session.js?v=anvil-v71",
+  "./js/progress.js?v=anvil-v71",
+  "./js/render.js?v=anvil-v71",
+  "./js/howto.js?v=anvil-v71",
+  "./js/main.js?v=anvil-v71",
+  "./js/vendor/talktofit-catalog.js?v=anvil-v71",
+  "./js/form3d.js?v=anvil-v71",
+  "./js/vendor/talktofit-player.js?v=anvil-v71",
   "./manifest.json",
   "./icon-192.png",
   "./icon-512.png",

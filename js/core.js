@@ -7,7 +7,7 @@ const ANVIL_PREVIEW = /\/(anvil-)?preview\//.test(location.pathname);
 const PREVIEW_PREFIX = "anvil-preview:";
 function K(key){ return ANVIL_PREVIEW ? PREVIEW_PREFIX + key : key; }
 const STORAGE = K("anvil_app_v3");
-const APP_VERSION = "anvil-v70";
+const APP_VERSION = "anvil-v71";
 const CUE_LOUDNESS = 2.4;
 const CUE_MAX_GAIN = 0.95;
 const SET_OPTS = [1,2,3,4,5];
@@ -109,6 +109,7 @@ function usesAmrap(ex){
   if (isWeeklySpecial(ex)) return false;
   if (isPlankSeconds(ex)) return false;
   if (ex.finisher) return false;
+  if (ex.id === "face-pull") return false; // v71: band only, progresses by reps
   if (isNoAutoKg(ex)) return false;
   if (isHeaveLadder(ex) && (ex.levelIndex ?? 0) < HEAVE_STAGES.length - 1) return false;
   if (isCossackLadder(ex) && (ex.levelIndex ?? 0) < COSSACK_STAGES.length - 1) return false;
@@ -210,7 +211,7 @@ function balanceKgHold(programId, ex, nextWeight, sessionExs, progress){
 /** v51 per-exercise edits: wave rungs climb +2 reps from the range's low end to its top, then +kg and back to low. */
 function waveRepsFor(ex){
   const lo = Number.isInteger(ex?.repLow) ? ex.repLow : null, hi = Number.isInteger(ex?.repTop) ? ex.repTop : null;
-  if (lo == null && hi == null) return WAVE_REPS;
+  if (lo == null && hi == null) return ex?.id === "face-pull" ? [15,17,19,21,23,25] : WAVE_REPS;
   const low = lo ?? WAVE_REPS[0], top = Math.max(low, hi ?? WAVE_REPS[WAVE_REPS.length - 1]);
   const out = [];
   for (let r = low; r < top; r += 2) out.push(r);
@@ -245,6 +246,11 @@ function nextWaveStep(reps, weight, ex){
   const w = +(weight + step).toFixed(2);
   return {reps:low, weight:w, note:`wave → ${sets}×${low} +${fmtStep(step)}kg → ${w}kg`};
 }
+/** Saved progress has no lift definition; v71 face pulls keep their own rep rungs. */
+function savedWaveEdit(pid, id, edits){
+  const e = editFor(pid, id, edits);
+  return id === "face-pull" ? {...e, id} : e;
+}
 function normalizeWaveTargets(){
   const pid = state?.programId;
   if (pid !== "anvil" && pid !== "ember" && pid !== "titan") return false;
@@ -262,7 +268,7 @@ function normalizeWaveTargets(){
   for (const [id, p] of Object.entries(progress)) {
     if (!p || typeof p !== "object" || p.reps == null) continue;
     if (id === "em-plank" || id === "em-heaves" || id === "tp-plank" || id === "tp-heaves" || NECK_IDS.has(id) || isWeeklySpecial(id) || /seconds/i.test(p.note||"")) continue;
-    const rungs = waveRepsFor(editFor(pid, id));
+    const rungs = waveRepsFor(savedWaveEdit(pid, id));
     if (rungs.includes(p.reps)) continue;
     progress[id] = {...p, reps: snapWaveRep(p.reps, rungs)};
     changed = true;
@@ -288,6 +294,11 @@ const COPENHAGEN_NOTE = "Side plank with your top foot or knee on a bench. Lift 
 const BAND_ABD_NAME = "Banded standing abduction";
 const BAND_ABD_NOTE = "Band anchored low on the rack, around the working ankle. Stand side-on, sweep the working leg out to the side with a tall torso and no lean, then bring it back slowly. Each side.";
 /** Lifts whose kg never changes by itself (no wave / AMRAP kg bump, no ROM bump question). Manual kg stepper still works. */
+/** v71 ANVIL Day C replacements. */
+const JEFFERSON_NOTE = "Stand on a box or bench, chin to chest. Roll down one vertebra at a time with the bar close to your legs, taking a slow count of five to go down. Roll up slowly. Use a light weight and go only as low as is comfortable. Stop if there's any sharp or nerve pain.";
+const FACE_PULL_NOTE = "Anchor the band at head height. Pull to your face with elbows high, finish with your hands beside your ears and thumbs pointing back. Squeeze your shoulder blades and return slowly. Band only, no kg.";
+const JEFFERSON_DEF = {id:"jefferson",name:"Jefferson curl",sets:3,reps:6,rest:90,weight:15,block:"Day C",note:JEFFERSON_NOTE};
+const FACE_PULL_DEF = {id:"face-pull",name:"Band face pulls",sets:3,reps:15,rest:45,weight:0,bw:true,block:"Day C",cap:25,note:FACE_PULL_NOTE};
 const NO_AUTO_KG_IDS = new Set(["seated-bar-rdl"]);
 function isNoAutoKg(ex){ const id = (ex && typeof ex === "object") ? ex.id : ex; return NO_AUTO_KG_IDS.has(id) || !!(ex && typeof ex === "object" && ex.noAutoKg); }
 function bb(id,name,sets,reps,rest,block,extra={}) {
@@ -298,7 +309,7 @@ function bw(id,name,sets,reps,rest,block,extra={}) {
 }
 
 const PROGRAMS = [
-  {id:"anvil", name:"ANVIL", blurb:"3-day A/B/C · 5 fixed lifts a day. Wave 6→8→10→12 then +2.5kg. Heaves + Cossack ladder on C.", days:[
+  {id:"anvil", name:"ANVIL", blurb:"3-day A/B/C · 5 fixed lifts a day. Wave 6→8→10→12 then +2.5kg. Heaves, Cossack ladder, Jefferson curl + Band face pulls on C.", days:[
     // v68: fixed 3-day A/B/C split, 5 lifts a day (no supersets, no rolling slots, no weekly special).
     {label:"A", exercises:[
       bb("squat","Squat",3,8,120,"Day A"),
@@ -321,8 +332,8 @@ const PROGRAMS = [
         bilateral:true, cossackLadder:true, levels: COSSACK_STAGES.map(s=>s.name), levelIndex:0,
         note: COSSACK_STAGES[0].note
       }),
-      bb("seated-bar-rdl",SEATED_BAR_RDL_NAME,3,10,90,"Day C",{weight:20,noAutoKg:true,note:SEATED_BAR_RDL_NOTE}),
-      bw("bext","Back extension",3,10,60,"Day C",{finisher:true,note:BEXT_NOTE}),
+      {...JEFFERSON_DEF},
+      {...FACE_PULL_DEF},
     ]},
   ]},
   {id:"titan", name:"TITAN PROTOCOL", blurb:"Marcus · junior ANVIL. A/B wave 6→8→10→12. Plate bench → bar at 10kg×12.", days:[
@@ -405,6 +416,7 @@ const LIBRARY = [
     bb("single-rdl","Single-leg RDL",3,8,75,"Add-on",{bilateral:true,cap:12}), bb("xrdl","Crossed-leg straight-leg forward fold / RDL",3,6,75,"Add-on",{weight:5,bilateral:true,cap:12,note:"Cross one leg in front, legs straight (soft knees), hinge to a flat-back fold. Reps per side — switch the cross. Bodyweight or light dumbbell."}), bb("good-morning","Good morning",3,8,90,"Add-on"),
     bb("kb-swing","Kettlebell swing",3,15,60,"Add-on",{cap:20}), bb("hip-thrust","Hip thrust",3,10,75,"Add-on",{cap:14}),
     bw("glute-bridge","Glute bridge",3,12,45,"Add-on",{cap:20}), bw("bext","Back extension",3,10,75,"Add-on",{cap:14}),
+    bb("seated-bar-rdl",SEATED_BAR_RDL_NAME,3,10,90,"Add-on",{weight:20,noAutoKg:true,note:SEATED_BAR_RDL_NOTE}),
   ]},
   {group:"Push", lifts:[
     bb("bench","Bench Press",3,8,150,"Add-on"), bb("incline","Incline bench",3,8,120,"Add-on"),
@@ -449,6 +461,12 @@ const LIBRARY = [
 
 /** v61 ANVIL Day B "Weekly special": one trial move at a time, 2 Day B sessions each, then the next (loops).
  *  Session ids are "ws-<key>" (logged to history, never progressed); "Keep it" adds <key> as a normal Day B lift. */
+/** v71: ANVIL Add-a-lift keeps the removed Day C lifts with their previous definitions; other programs see the same list as before. */
+function addListLifts(lifts, pid){
+  if (pid !== "anvil") return lifts.filter(l => l.id !== "seated-bar-rdl");
+  return lifts.map(l => l.id === "bext" ? {id:"bext",name:"Back extension",sets:3,reps:10,rest:60,weight:0,bw:true,block:"Add-on",finisher:true,note:BEXT_NOTE} : l);
+}
+
 const WS_PROGRAMS = {}; // v64: Weekly special retired from the 6-lift split (kept inert so old saves / backups still load)
 const WS_SESSIONS = 2;
 const WEEKLY_SPECIALS = [
@@ -723,7 +741,7 @@ function editFor(pid, id, edits){
 function exerciseDefault(pid, id){
   const prog = getProgram(pid);
   for (const d of prog.days) { const e = d.exercises.find(x => x.id === id); if (e) return e; }
-  for (const g of LIBRARY) { const e = g.lifts.find(x => x.id === id); if (e) return e; }
+  for (const g of LIBRARY) { const e = addListLifts(g.lifts, pid).find(x => x.id === id); if (e) return e; }
   if (MOBILITY_IDS.has(id)) return mobilityDef(id, mobLevelFor(id));
   for (const p of PROGRAMS) for (const d of p.days) { const e = d.exercises.find(x => x.id === id); if (e) return e; }
   return null;

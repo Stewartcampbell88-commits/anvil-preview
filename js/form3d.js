@@ -9,10 +9,11 @@ const F3D_CACHE = "anvil-3d-assets-v1";
 
 /** ANVIL / TITAN / EMBER lift id → TalktoFit exercise id. Lifts without a matching 3D exercise are left out (no button). */
 const FORM3D_MAP = {
-  // ANVIL (12 of 15; no match: psoas-situp-single, lmr, seated-bar-rdl)
+  // ANVIL (13 of 15; no match: psoas-situp-single, lmr). bext remains available as an add-on.
   squat: "barbell-squat", bench: "barbell-bench-press", row: "barbell-bent-over-row", "rev-hyper": "reverse-hyperextension",
   rdl: "barbell-romanian-deadlift", ohp: "barbell-overhead-press", copenhagen: "copenhagen-plank", "band-abd": "band-hip-abduction",
   heaves: "pull-ups", lunge: "bulgarian-split-squat", cossack: "cossack-squat", bext: "back-extension",
+  jefferson: "barbell-spinal-jefferson-curl", "face-pull": "band-high-face-pull",
   // TITAN (9 of 9)
   "tp-squat": "barbell-squat", "tp-bench": "barbell-bench-press", "tp-row": "barbell-bent-over-row", "tp-deadbug": "dead-bug",
   "tp-rdl": "barbell-romanian-deadlift", "tp-press": "barbell-overhead-press", "tp-lunge": "bodyweight-reverse-lunge",

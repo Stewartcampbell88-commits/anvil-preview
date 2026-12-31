@@ -610,6 +610,12 @@ function logSession(opts = {}){
           reps = 20; streak = 0;
           notes.push(`${ex.name}: wave → 3×20s (no kg)`);
         }
+      } else if (ex.id === "face-pull") {
+        // v71 band face pulls: climb reps to the cap; never add kg automatically.
+        streak = 0;
+        const next = rungs.find(r => r > reps);
+        if (next != null) { reps = next; notes.push(`${ex.name}: wave → ${ex.sets}×${reps} (band, no kg)`); }
+        else notes.push(`${ex.name}: hold ${ex.sets}×${reps} — use a stronger band when ready, no kg`);
       } else if (ex.finisher) {
         const step = nextWaveStep(reps, weight, ex);
         streak = 0;

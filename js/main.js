@@ -70,7 +70,7 @@ document.getElementById("app").addEventListener("click", (e) => {
   else if (act==="panel") { const next=btn.dataset.p; const opening=ui.panel!==next; ui.panel=opening?next:"none"; if (!opening || next!=="add") ui.pending=null; render(); if (opening && (next==="add" || next==="remove")) bringListPanelIntoView(next); }
   else if (act==="remove") { if (!removeExercise(btn.dataset.id)) toast("Keep at least one lift"); else toast(`${btn.dataset.name} removed`); render(); }
   else if (act==="pick") {
-    const lift = LIBRARY.flatMap(g=>g.lifts).find(l=>l.id===btn.dataset.id);
+    const lift = LIBRARY.flatMap(g=>addListLifts(g.lifts, state.programId)).find(l=>l.id===btn.dataset.id);
     if (!lift) return;
     if (ui.pending?.id===lift.id) ui.pending=null;
     else { ui.pending=lift; ui.pickSets=lift.sets; ui.pickReps=lift.reps; ui.pickAt=null; }

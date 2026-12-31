@@ -172,7 +172,7 @@ function render(){
 
   const add = ui.panel==="add" ? `<section class="panel" data-list-panel="add"><p class="tiny">Add a lift</p>${state.programId === "anvil" && !state.mobile ? `<button type="button" class="f3d-lib-link" data-act="open-3d-library">3D Library (${typeof TTF_CATALOG !== "undefined" ? TTF_CATALOG.length : 680}) — browse &amp; preview</button>` : ""}${
     LIBRARY.map(group => {
-      const lifts = group.lifts.filter(l => !inSession.has(l.id));
+      const lifts = addListLifts(group.lifts, state.programId).filter(l => !inSession.has(l.id));
       if (!lifts.length) return "";
       return `<div class="space"><p class="block" style="margin:0 0 .5rem">${esc(group.group)}</p>${lifts.map(lift => {
         const open = ui.pending?.id === lift.id;
@@ -665,6 +665,11 @@ function renderHowToGuide(){
       "Tap again after side 2 to log the set.",
       "Switch time is in ✏️ Edit (0 = off).",
     ])}
+    ${(state.programId === "anvil" && !state.mobile) ? sec("ANVIL Day C", [
+      "Heaves → Bulgarian split squat → Cossack ladder → Jefferson curl → Band face pulls.",
+      "Jefferson curl: light bar, slow down and up; every kg increase asks about full range of motion.",
+      "Band face pulls: band only, no kg — climb from 15 to 25 reps.",
+    ]) : ""}
     ${sec("Weight", [
       "Weight − can go negative (assist kg; less assist = progress).",
     ])}
